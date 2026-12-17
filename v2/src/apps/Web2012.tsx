@@ -93,7 +93,7 @@ function AskPage({ pid, home, select }: { pid: string; home: string; select: (id
   return (
     <div className={`app af2 ${os}`}>
       <StatusBar />
-      <Bar pid={home} color="#e1325b" gradient="linear-gradient(#f05a7e, #c8234a)" title={<span className="af2-logo">ask<i>.fm</i></span>}
+      <Bar pid={home} color="#203f60" gradient="linear-gradient(#385f85, #183551)" title={<span className="af2-logo">ask<i>.fm</i></span>}
         right={<AddBtn ed={ed} label="New reply" onClick={() => ed.add(path, { q: "", a: "", from: "Anonymous", time: "just now", likes: 0 }, { atStart: true, title: "Question", fields: QA_FIELDS })} />} />
       <div className="w12-scroll af2-bg">
         <label className="af2-target">Profile
