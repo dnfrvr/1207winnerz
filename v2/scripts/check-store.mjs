@@ -66,3 +66,34 @@ assert.deepEqual(orderAt([["a", { order: 1000 }], ["b", { order: 2000 }]], 1), {
 assert.deepEqual(orderAt([["a", {}], ["b", {}]], 1).renumber, { a: 1000, b: 3000 }); // ordres absents (0 et 0)
 
 console.log("stockage : ok");
+
+import { askPatch, answerPatch } from "../src/data/askfm.ts";
+
+// Les quatre profils, dans chaque sens, avec et sans signature.
+const phones = ["glinda", "eoghan", "drew", "elias"];
+let db = {};
+for (const sender of phones) for (const recipient of phones) {
+  if (sender === recipient) continue;
+  for (const anon of [true, false]) {
+    const id = makeId("ask");
+    const path = `phones/${recipient}/notifs/${id}`;
+    const sent = askPatch(recipient, id, "  Hello? ", anon ? null : sender, 123);
+    assert.deepEqual(Object.keys(sent), [path]);
+    assert.equal(getIn(db, path), undefined);
+    if (anon) assert(!JSON.stringify(sent).includes(sender));
+    const note = sent[path];
+    assert.equal(note.title, anon ? "Anonymous" : sender);
+    assert.equal(note.link, "askfm");
+    db = setIn(db, split(path), note);
+    const reply = answerPatch(recipient, id, note, " Hi! ", "now");
+    for (const [k,v] of Object.entries(reply)) db = setIn(db, split(k), v);
+    assert.equal(getIn(db, path + "/seen"), true);
+    assert.throws(() => answerPatch(recipient, id, getIn(db, path), "Again", "now"));
+    assert.deepEqual(getIn(db, `phones/${recipient}/data/askfm/${id}`),
+      { q: "Hello?", a: "Hi!", from: note.title, likes: 0, time: "now" });
+  }
+}
+for (const pid of phones) assert.equal(Object.keys(db.phones[pid].data.askfm).length, 6);
+assert.throws(() => askPatch("drew", "q", "  ", null, 0));
+assert.throws(() => askPatch("drew", "q", "x".repeat(301), null, 0));
+console.log("Ask.fm : 24 envois et réponses OK");

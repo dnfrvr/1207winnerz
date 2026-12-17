@@ -462,7 +462,7 @@ function useHomeApps(pid: string) {
   const home = useValue<Home>(`phones/${pid}/home`) ?? {};
   const dock = home.dock ?? [];
   const listed = home.apps ?? [];
-  const extra = (EXTRA_APPS[pid] ?? []).filter((a) => !listed.includes(a) && !dock.includes(a));
+  const extra = [...(EXTRA_APPS[pid] ?? []), "askfm"].filter((a) => !listed.includes(a) && !dock.includes(a));
   const placeAsk = pid === "drew" || pid === "elias";
   const apps = [...listed, ...extra].filter((a) => !dock.includes(a) && !(placeAsk && a === "askfm"));
   if (placeAsk && !dock.includes("askfm")) {

@@ -7,13 +7,15 @@
 import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { mdiHeart, mdiHeartOutline, mdiPlus } from "@mdi/js";
-import { useList, useValue } from "../data/hooks";
+import { askPatch, answerPatch, type AskNote } from "../data/askfm";
+import { loreNowMs, msToLore, LORE_DATE_DEFAULT } from "../lib/loreTime";
+import { useData, useList, useValue } from "../data/hooks";
 import { img } from "../lib/img";
 import { BarBack, StatusBar } from "../phone/IOSChrome";
 import { useOS } from "../phone/common";
 import { Avatar, Empty, useEditor, useSeeded } from "../kit/kit";
 import { Glyph } from "../kit/glyph";
-import { HoloBar, Press, compact, pickLocal, useChars } from "./social";
+import { HoloBar, Press, compact, pickLocal, PIDS, useChars } from "./social";
 import "./social.css";
 import "./web2012.css";
 
@@ -43,9 +45,24 @@ type AskProfile = { name?: string; user?: string; bio?: string; avatar?: string 
 const QA_FIELDS = ["q", "a", "from", "time", "likes"];
 
 export function AskFmApp({ pid }: { pid: string }) {
+  const [target, setTarget] = useState(pid);
+  return <AskPage key={target} pid={target} home={pid} select={setTarget} />;
+}
+
+function AskPage({ pid, home, select }: { pid: string; home: string; select: (id: string) => void }) {
   const os = useOS();
   const chars = useChars();
   const ed = useEditor(pid);
+  const { session, store, track } = useData();
+  const sender = session.phone ?? (session.role === "mdj" ? home : null);
+  const signature = sender ? chars[sender]?.name || sender : "";
+  const lore = useValue<string>("meta/loreDate") || LORE_DATE_DEFAULT;
+  const notes = useValue<Record<string, AskNote>>(ed.canEdit ? `phones/${pid}/notifs` : null);
+  const pending = Object.entries(notes ?? {}).filter(([, n]) => n?.app === "askfm" && n.question && !n.answered)
+    .sort(([, a], [, b]) => b.at - a.at);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  const [answers, setAnswers] = useState<Record<string, string>>({});
   const path = `phones/${pid}/data/askfm`;
   const profPath = `phones/${pid}/data/askfmProfile`;
   const list = useList<QA>(path, { newest: "time" });
@@ -55,26 +72,56 @@ export function AskFmApp({ pid }: { pid: string }) {
   const user = prof.user ?? me?.ig ?? pid;
   const [draft, setDraft] = useState("");
   const [anon, setAnon] = useState(true);
-  const ask = () => {
-    if (!draft.trim()) return;
-    ed.add(path, { q: draft.trim(), a: "", from: anon ? "Anonymous" : "", time: "just now", likes: 0 }, { atStart: true, title: "Question", fields: QA_FIELDS });
-    setDraft("");
+  const submit = async (item?: [string, AskNote]) => {
+    if (busy || (item ? !ed.canEdit : !sender || sender === pid)) return;
+    setBusy(true);
+    setStatus("");
+    try {
+      // Avoid history entries linking an anonymous question to a player UID.
+      const patch = item
+        ? answerPatch(pid, item[0], item[1], answers[item[0]] ?? "", msToLore(loreNowMs(lore)))
+        : askPatch(pid, store.newId("ask"), draft, anon ? null : signature, Date.now());
+      await track(store.update(patch));
+      if (!item) setDraft("");
+      setStatus(item ? "Answer published" : "Question sent");
+    } catch {
+      setStatus("Could not save. Please try again.");
+    } finally {
+      setBusy(false);
+    }
   };
   return (
     <div className={`app af2 ${os}`}>
       <StatusBar />
-      <Bar pid={pid} color="#e1325b" gradient="linear-gradient(#f05a7e, #c8234a)" title={<span className="af2-logo">ask<i>.fm</i></span>}
+      <Bar pid={home} color="#e1325b" gradient="linear-gradient(#f05a7e, #c8234a)" title={<span className="af2-logo">ask<i>.fm</i></span>}
         right={<AddBtn ed={ed} label="New reply" onClick={() => ed.add(path, { q: "", a: "", from: "Anonymous", time: "just now", likes: 0 }, { atStart: true, title: "Question", fields: QA_FIELDS })} />} />
       <div className="w12-scroll af2-bg">
+        <label className="af2-target">Profile
+          <select aria-label="Ask.fm profile" disabled={busy} value={pid} onChange={(e) => select(e.target.value)}>
+            {PIDS.map(id => <option key={id} value={id}>{chars[id]?.name || id}{id === sender ? " (me)" : ""}</option>)}
+          </select>
+        </label>
         <Press className="af2-prof" onLong={ed.canEdit ? () => ed.edit({ path: profPath, fields: ["name", "user", "bio", "avatar"], title: "Profil ask.fm" }) : undefined}>
           <Avatar src={pickLocal(prof.avatar, me?.avatar)} name={name} size={64} round={false} />
           <span><b>{name}</b><small>@{user}</small>{prof.bio && <em>{prof.bio}</em>}</span>
         </Press>
-        <div className="af2-ask">
+        {sender && sender !== pid ? <div className="af2-ask">
           <b>Ask @{user}</b>
-          <textarea value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="What, when, why… ask" maxLength={300} disabled={!ed.canEdit} />
-          <div><label><input type="checkbox" checked={anon} onChange={(e) => setAnon(e.target.checked)} /> Ask anonymously</label><button onClick={ask} disabled={!ed.canEdit || !draft.trim()}>Ask</button></div>
-        </div>
+          <textarea value={draft} onChange={(e) => { setDraft(e.target.value); setStatus(""); }} placeholder="What, when, why… ask" maxLength={300} disabled={busy} />
+          <div><label><input type="checkbox" checked={anon} disabled={busy} onChange={(e) => setAnon(e.target.checked)} /> Ask anonymously</label>
+            <button onClick={() => submit()} disabled={busy || !draft.trim()}>Ask</button></div>
+          {!anon && <small>From {signature}</small>}
+        </div> : <div className="af2-count">Choose another profile to ask a question</div>}
+        {status && <div role="status" className="af2-count">{status}</div>}
+        {pending.length > 0 && <div className="af2-count">Questions ({pending.length})</div>}
+        {pending.map(([id, note]) => (
+          <div className="af2-ask" key={id}>
+            <small>{note.title}</small><b>{note.body}</b>
+            <textarea placeholder="Your answer…" value={answers[id] ?? ""} disabled={busy}
+              onChange={(e) => setAnswers({ ...answers, [id]: e.target.value })} />
+            <button disabled={busy || !answers[id]?.trim()} onClick={() => submit([id, note])}>Answer</button>
+          </div>
+        ))}
         <div className="af2-count">{list.length} answers</div>
         {list.map(([id, x]) => (
           <Press key={id} className="af2-qa" onLong={ed.itemLong(path, id, { fields: QA_FIELDS, label: x.q })}>
