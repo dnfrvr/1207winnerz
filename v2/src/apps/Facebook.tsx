@@ -1,3 +1,5 @@
+import { useFeedScroll } from "../lib/useReading";
+import { useScopedDraft } from "../lib/useDraft";
 // Facebook pour iOS (5.x, 2012) : barre bleue « facebook », bandeau Status / Photo / Check In, fil
 // de cartes (publications des 4 persos + pages suivies par ce téléphone).
 // Android (2012) : barre bleue plate, bouton menu + trois « jewels », police Roboto.
@@ -34,8 +36,9 @@ function FacebookMain({ pid }: { pid: string }) {
   const lore = useValue<string>("meta/loreDate") || LORE_DATE_DEFAULT;
   const posts = useList<FbPost>("feeds/facebookPosts");
   const pages = useList<FbPost>(`phones/${pid}/data/facebookPages/${pid}`);
+  const feedRef = useFeedScroll(pid, "facebook");
   const [status, setStatus] = useState(false);
-  const [text, setText] = useState("");
+  const [text, setText] = useScopedDraft("", "facebook", pid);
   const [liked, setLiked] = useState<Record<string, boolean>>({});
   const ed = useEditor(pid);
   const fol = useFollows(pid, "facebook");
@@ -67,7 +70,7 @@ function FacebookMain({ pid }: { pid: string }) {
         ) : <h1>facebook</h1>}
         <button className="fb-btn" aria-label="Pages" title="Pages" onClick={() => nav(`/${pid}/facebook/f`)}><Glyph i={mdiFlag} size={20} /></button>
       </div>
-      <div className="fb-scroll">
+      <div ref={feedRef} className="fb-scroll">
         <div className="fb-publisher">
           <button onClick={() => ed.canEdit && setStatus(true)}><Glyph i={mdiPencil} size={15} /> Status</button><button><Glyph i={mdiCamera} size={15} /> Photo</button><button><Glyph i={mdiMapMarker} size={15} /> Check In</button>
         </div>

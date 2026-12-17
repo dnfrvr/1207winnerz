@@ -1,7 +1,8 @@
+import { QuickAccess, phoneKey, useResume } from "./QuickAccess";
 // Téléphone complet (iOS 6 ou Android 4 selon le perso) : cadre, écran à proportions fixes,
 // couches accueil/app animées, boutons physiques.
 import { Glyph } from "../kit/glyph";
-import { mdiApplication, mdiArrowCollapseDown, mdiArrowCollapseUp, mdiChevronLeft, mdiChevronRight, mdiHelpCircleOutline, mdiHome, mdiSwapHorizontal } from "@mdi/js";
+import { mdiMagnify, mdiApplication, mdiArrowCollapseDown, mdiArrowCollapseUp, mdiChevronLeft, mdiChevronRight, mdiHelpCircleOutline, mdiHome, mdiSwapHorizontal } from "@mdi/js";
 import { Suspense, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Link, Route, Routes, useLocation, useNavigate, useParams, type Location } from "react-router-dom";
 import { useCanEdit, useValue, useWriter } from "../data/hooks";
@@ -52,7 +53,7 @@ export function Phone() {
   const screen = (scale: number | null) => (
     <div className="screen-fit" style={{ width: scr.w * (scale ?? 1), height: scr.h * (scale ?? 1) }}>
       <div className={`screen os-${os}`} style={{ width: scr.w, height: scr.h, transform: scale ? `scale(${scale})` : undefined, ["--accent" as string]: profile.accentColor ?? "#33b5e5" }}>
-        <PhoneScreen pid={pid} profile={profile} os={os} />
+        <PhoneScreen key={pid} pid={pid} profile={profile} os={os} />
         <NotifBanner pid={pid} os={os} />
         <NotifCenter pid={pid} os={os} />
         <SystemSounds pid={pid} />
@@ -182,7 +183,7 @@ function ChassisDevice({ pid, profile, render }: { pid: string; profile: Profile
       }} />
       <button className="hotspot" aria-label="Home" style={{ left: "39.7%", top: "88.2%", width: "20.6%", height: "6.9%", borderRadius: "50%" }} onClick={keys.home} />
       <button className="hotspot" aria-label="Back" style={{ left: "70%", top: "89.3%", width: "14%", height: "4.6%" }} onClick={keys.back} />
-      <button className="hotspot" aria-label="Menu" style={{ left: "16%", top: "89.3%", width: "14%", height: "4.6%" }} onClick={() => {}} />
+      <button className="hotspot" aria-label="Menu" style={{ left: "16%", top: "89.3%", width: "14%", height: "4.6%" }} onClick={keys.recent} />
     </div>
   );
 }
@@ -204,16 +205,11 @@ function Scratches() {
 }
 
 function useKeys(pid: string, os: OS) {
-  const nav = useNavigate();
-  const loc = useLocation();
-  const seg = loc.pathname.split("/").filter(Boolean);
+  const locked = !useLocation().pathname.split("/")[2];
   return {
-    home: () => nav(`/${pid}/home`),
-    back: () => {
-      if (seg.length <= 1) return;
-      if (seg[1] === "home") { nav(`/${pid}`); return; }
-      if (seg.length === 2) nav(`/${pid}/home`); else nav(-1);
-    },
+    home: () => !locked && phoneKey(pid, "home"),
+    back: () => !locked && phoneKey(pid, "back"),
+    recent: () => !locked && phoneKey(pid, "recent"),
     os,
   };
 }
@@ -226,7 +222,7 @@ function HardwareKeys({ pid, os, inline = false }: { pid: string; os: OS; inline
     <div className={inline ? "softkeys" : "fs-keys and"}>
       <button aria-label="Back" onClick={keys.back}><svg width="20" height="16" viewBox="0 0 18 16" fill="none"><path d="M6 1 L1 8 L6 15 M1 8 L17 8" stroke="#9a9a9a" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg></button>
       <button aria-label="Home" onClick={keys.home}><svg width="20" height="18" viewBox="0 0 20 18" fill="none"><path d="M2 9 L10 2 L18 9 M5 7 V16 H15 V7" stroke="#9a9a9a" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg></button>
-      <button aria-label="Recents"><svg width="18" height="16" viewBox="0 0 18 16" fill="none"><rect x="1" y="4" width="12" height="11" rx="1" stroke="#9a9a9a" strokeWidth="1.4" /><path d="M5 1 H17 V12" stroke="#9a9a9a" strokeWidth="1.4" /></svg></button>
+      <button aria-label="Recents" onClick={keys.recent}><svg width="18" height="16" viewBox="0 0 18 16" fill="none"><rect x="1" y="4" width="12" height="11" rx="1" stroke="#9a9a9a" strokeWidth="1.4" /><path d="M5 1 H17 V12" stroke="#9a9a9a" strokeWidth="1.4" /></svg></button>
     </div>
   );
 }
@@ -354,9 +350,15 @@ function PhoneScreen({ pid, profile, os }: { pid: string; profile: Profile; os: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loc.pathname]);
 
+  const { apps, dock } = useHomeApps(pid);
+  const icons = useValue<Record<string, string>>(os === "android" ? "shared/androidIcons" : null);
+  const installed = [...new Set([...dock, ...apps])].map(id => ({
+    id, name: profile.appNames?.[id] || (os === "android" && META[id]?.droidLabel) || META[id]?.label || id,
+    icon: os === "android" ? icons?.[id] ?? ANDROID_ICON_DEFAULTS[id] : iosIcon(id, profile.appIcons),
+  }));
   if (!seg) return os === "android" ? <AndroidLock pid={pid} profile={profile} /> : <Lock pid={pid} profile={profile} />;
   return (
-    <>
+    <QuickAccess pid={pid} apps={installed}>
       <div className={`home-layer ${appId ? "behind" : ""}`}>
         {os === "android" ? <AndroidHome pid={pid} profile={profile} /> : <Springboard pid={pid} profile={profile} />}
       </div>
@@ -372,7 +374,7 @@ function PhoneScreen({ pid, profile, os }: { pid: string; profile: Profile; os: 
           </Suspense>
         </div>
       )}
-    </>
+    </QuickAccess>
   );
 }
 
@@ -395,8 +397,8 @@ function AppStack({ pid }: { pid: string }) {
 }
 
 function HomeButton({ pid }: { pid: string }) {
-  const nav = useNavigate();
-  return <button className="device-home" aria-label="Main button" onClick={() => nav(`/${pid}/home`)} />;
+  const keys = useKeys(pid, "ios");
+  return <button className="device-home" aria-label="Main button" onClick={keys.home} />;
 }
 
 const bg = (wallpaper?: string): CSSProperties | undefined => {
@@ -442,8 +444,9 @@ const rememberOrigin = (id: string, el: HTMLElement) => {
 
 function AppIcon({ pid, id, src, label, badge }: { pid: string; id: string; src?: string; label: string; badge?: number }) {
   const nav = useNavigate();
+  const resume = useResume(pid, id);
   return (
-    <button className="icon" onClick={(e) => { rememberOrigin(id, e.currentTarget); nav(`/${pid}/${id}`); }}>
+    <button className="icon" onClick={(e) => { rememberOrigin(id, e.currentTarget); nav(resume); }}>
       <span className="icon-wrap">
         <span className={`tile ${src ? "flat" : ""}`}>{src ? <img src={img(src)} alt="" loading="lazy" draggable={false} /> : <Glyph i={mdiApplication} size={34} />}</span>
         {!!badge && <span className="badge">{badge}</span>}
@@ -475,12 +478,16 @@ function Pages({ ids, per, render }: { ids: string[]; per: number; render: (id: 
   const pages = Array.from({ length: Math.max(1, Math.ceil(ids.length / per)) }, (_, i) => ids.slice(i * per, (i + 1) * per));
   const [page, setPage] = useState(0);
   const drag = useDragPages();
+  const { pid = "" } = useParams();
   return (
     <>
       <div className="pages" {...drag} onScroll={(e) => setPage(Math.round(e.currentTarget.scrollLeft / e.currentTarget.clientWidth))}>
         {pages.map((p, i) => <div className="page" key={i}>{p.map(render)}</div>)}
       </div>
-      {pages.length > 1 && <div className="dots">{pages.map((_, i) => <i key={i} className={i === page ? "on" : ""} />)}</div>}
+      <div className="dots qa-dots">
+        <button aria-label="Spotlight" title="Spotlight (Alt + S)" onClick={() => phoneKey(pid, "search")}><Glyph i={mdiMagnify} size={16} /></button>
+        {pages.map((_, i) => <i key={i} className={i === page ? "on" : ""} />)}
+      </div>
     </>
   );
 }

@@ -70,10 +70,19 @@ function useMarkSeen(pid: string) {
 }
 
 /** Ouvrir une notif : marquée vue, puis l'app à la bonne page. */
-export function useOpenNotif(pid: string) {
+function useNotificationRoute(pid: string) {
   const nav = useNavigate();
+  const unseen = useUnseenNotifs(pid);
+  return (n: Notif) => {
+    const unreadMessages = n.thread ? unseen.filter(([, item]) => item.thread === n.thread && item.msg).map(([, item]) => item.msg) : [];
+    nav(`/${pid}/${n.link}`, { state: { unreadMessages } });
+  };
+}
+
+export function useOpenNotif(pid: string) {
+  const route = useNotificationRoute(pid);
   const markSeen = useMarkSeen(pid);
-  return (id: string, n: Notif) => { markSeen([id], n.thread); nav(`/${pid}/${n.link}`); };
+  return (id: string, n: Notif) => { markSeen([id], n.thread); route(n); };
 }
 
 /** Son « tri-tone » d'iOS / petit « ding » d'Android, synthétisé (aucun fichier). */
@@ -98,7 +107,7 @@ const BANNER_MS = 5000;
 /** Bannière en haut de l'écran (iOS 6) ou bandeau dans la barre d'état (Android 4.1). */
 export function NotifBanner({ pid, os }: { pid: string; os: OS }) {
   const { current, shift } = useIncomingNotifs(pid);
-  const nav = useNavigate();
+  const route = useNotificationRoute(pid);
   const loc = useLocation();
   const icon = useAppIcon(pid, os);
   const markSeen = useMarkSeen(pid);
@@ -118,7 +127,7 @@ export function NotifBanner({ pid, os }: { pid: string; os: OS }) {
 
   if (!current || here || locked) return null;
   const [id, n] = current;
-  const open = () => { markSeen([id], n.thread); shift(); nav(`/${pid}/${n.link}`); };
+  const open = () => { markSeen([id], n.thread); shift(); route(n); };
   const src = icon(n.app);
   const { oneLine } = notifLines(n, os);
   if (os === "android") return (

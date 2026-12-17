@@ -1,3 +1,4 @@
+import { useScopedDraft } from "../lib/useDraft";
 // Apps système et utilitaires : Appareil photo (obturateur à iris d'iOS 6), Boussole, FaceTime,
 // Passbook, Rappels, Messenger.
 import { Glyph } from "../kit/glyph";
@@ -371,7 +372,7 @@ function MessengerChat({ pid }: { pid: string }) {
   const av = useValue<string | { src?: string }>(`phones/${pid}/profile/avatar`);
   const myAvatar = typeof av === "string" ? av : av?.src;
   const ed = useEditor(pid);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useScopedDraft("", "messenger", pid, cid);
   // Conversation sans fil enregistré : on montre son dernier message, en lecture seule.
   const shown: [string, MsnMsg][] = msgs.length ? msgs : c.last ? [["last", { text: c.last, time: c.time }]] : [];
   const send = () => {

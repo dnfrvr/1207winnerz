@@ -1,3 +1,4 @@
+import { useScopedDraft } from "../lib/useDraft";
 // Safari iOS 6 (barre d'adresse + champ Google, barre d'outils du bas, signets, historique)
 // / Navigateur Android 4.1. Une page s'affiche comme un résultat Google 2012 ou une page simple.
 import { useMemo, useState } from "react";
@@ -33,7 +34,7 @@ export default function BrowserApp({ pid }: { pid: string }) {
   const rawHistory = useList<Link>(`phones/${pid}/data/browser/history`);
   const history = useMemo(() => [...rawHistory].sort((a, b) => historyMs(b[1].time, today) - historyMs(a[1].time, today)), [rawHistory, today.getTime()]); // eslint-disable-line react-hooks/exhaustive-deps
   const ed = useEditor(pid);
-  const [page, setPage] = useState<Link | null>(() => history[0]?.[1] ?? null);
+  const [page, setPage] = useScopedDraft<Link | null>(history[0]?.[1] ?? null, "browser-page", pid);
   const [sheet, setSheet] = useState(false);
   const [tab, setTab] = useState("bookmarks");
   const open = (l: Link) => { setPage(l); setSheet(false); };

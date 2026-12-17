@@ -1,3 +1,5 @@
+import { useScopedDraft } from "../lib/useDraft";
+import { useNpcTyping } from "./useNpcTyping";
 // Régie du MDJ (pendant une séance) : envoyer une notif à un joueur au nom d'un PNJ. Le contenu est
 // écrit pour de vrai dans le téléphone (Messages, Messenger, GroupMe, Kik, Grindr, Mail, Snapchat,
 // appel manqué, activité Instagram) ; pour les apps de discussion, le joueur peut répondre et le MDJ
@@ -197,7 +199,7 @@ function PhotoPick({ pid, value, onChange }: { pid: string; value: string | null
 
 /** Formulaire : téléphone, app, contact PNJ, texte. */
 function NewNotif({ onSent }: { onSent: (t: Tab) => void }) {
-  const [pid, setPid] = useState<string>(PIDS[1]);
+  const [pid, setPid] = useScopedDraft<string>(PIDS[1], "regie-player");
   const [app, setApp] = useState("messages");
   const home = useValue<{ apps?: string[]; dock?: string[] }>(`phones/${pid}/home`);
   const installed = new Set([...(home?.apps ?? []), ...(home?.dock ?? [])]);
@@ -208,15 +210,16 @@ function NewNotif({ onSent }: { onSent: (t: Tab) => void }) {
   useEffect(() => { if (ch && !installed.has(ch.needs ?? app)) setApp("messages"); }); // app absente de ce téléphone
   const [also, setAlso] = useState<string[]>([]);
   const sendAlso = useSendAlso();
-  const [contact, setContact] = useState("");
-  const [text, setText] = useState("");
-  const [photo, setPhoto] = useState<string | null>(null);
+  const [contact, setContact] = useScopedDraft("", "regie-contact", pid, "sms");
+  const [text, setText] = useScopedDraft("", "regie", pid, "sms", contact.trim(), "text");
+  const [photo, setPhoto] = useScopedDraft<string | null>(null, "regie", pid, "sms", contact.trim(), "photo");
   const threads = useValue<Record<string, Thread>>("threads");
   const inbox = useValue<Record<string, InboxEntry>>(`phones/${pid}/inbox`);
   const lore = useValue<string>("meta/loreDate") || LORE_DATE_DEFAULT;
   const contacts = useMemo(() => npcContacts(pid, threads, inbox), [pid, threads, inbox]);
   const tid = contact.trim() ? findNpcThread(pid, contact, threads, inbox) : null;
   const msgs = useValue<Record<string, Msg>>(tid ? `threadMessages/${tid}` : null);
+  const typing = useNpcTyping(pid, app === "messages" ? tid : null);
   const { write } = useRegieWriter(pid);
   const p = useValue<Profile>(`phones/${pid}/profile`);
 
@@ -227,7 +230,7 @@ function NewNotif({ onSent }: { onSent: (t: Tab) => void }) {
     const { patches, tid: t } = npcMessagePatches({ pid, contact: c, text: text.trim(), img: photo ?? undefined, lore, tid, msgs });
     write(patches);
     if (also.length) sendAlso(also, { app: "messages", contact: c, text: text.trim(), img: photo ?? undefined });
-    setText(""); setPhoto(null);
+    typing(false); setText(""); setPhoto(null);
     onSent({ pid, tid: t });
   };
 
@@ -254,7 +257,7 @@ function NewNotif({ onSent }: { onSent: (t: Tab) => void }) {
       <small className="hint">{!contact.trim() ? `${contacts.length} contacts dans le téléphone de ${first(p, pid)}.` : tid ? "Conversation existante : le message s'ajoute à la suite." : "Nouveau contact : une conversation est créée."}</small>
       <label className="lbl" htmlFor="regie-text">Message</label>
       <div className="regie-compose">
-        <textarea id="regie-text" rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder="Texte du SMS"
+        <textarea id="regie-text" rows={3} value={text} onBlur={() => typing(false)} onChange={(e) => { setText(e.target.value); typing(!!e.target.value.trim()); }} placeholder="Texte du SMS"
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />
         <PhotoPick pid={pid} value={photo} onChange={setPhoto} />
       </div>
@@ -273,9 +276,10 @@ function LiveThread({ tab, onGone }: { tab: Tab; onGone: () => void }) {
   const notifs = useValue<Record<string, Notif>>(`phones/${pid}/notifs`);
   const lore = useValue<string>("meta/loreDate") || LORE_DATE_DEFAULT;
   const p = useValue<Profile>(`phones/${pid}/profile`);
+  const typing = useNpcTyping(pid, thread?.kind === "local" ? tid : null);
   const { write } = useRegieWriter(pid);
-  const [text, setText] = useState("");
-  const [photo, setPhoto] = useState<string | null>(null);
+  const [text, setText] = useScopedDraft("", "regie", pid, "thread", tid, "text");
+  const [photo, setPhoto] = useScopedDraft<string | null>(null, "regie", pid, "thread", tid, "photo");
   const msgs = useMemo(() => sorted(raw).slice(-40), [raw]);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => { box.current?.scrollTo({ top: 1e9 }); }, [msgs.length]);
@@ -289,7 +293,7 @@ function LiveThread({ tab, onGone }: { tab: Tab; onGone: () => void }) {
     if (!text.trim() && !photo) return;
     const { patches } = npcMessagePatches({ pid, contact, text: text.trim(), img: photo ?? undefined, lore, tid, msgs: raw });
     write(patches);
-    setText(""); setPhoto(null);
+    typing(false); setText(""); setPhoto(null);
   };
   const nudge = () => write(notifPatch(pid, { app: "messages", title: contact, body: notifBody(msgs[msgs.length - 1]?.[1].text), ...(msgs[msgs.length - 1]?.[1].img ? { attach: 1 } : {}), link: `messages/${tid}`, thread: tid, ...(lastId ? { msg: lastId } : {}) }));
 
@@ -352,7 +356,7 @@ function LiveThread({ tab, onGone }: { tab: Tab; onGone: () => void }) {
         })}
       </div>
       <form className="regie-compose" onSubmit={send}>
-        <textarea rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder={`Répondre en tant que ${contact}…`} aria-label={`Répondre en tant que ${contact}`}
+        <textarea rows={2} value={text} onBlur={() => typing(false)} onChange={(e) => { setText(e.target.value); typing(!!e.target.value.trim()); }} placeholder={`Répondre en tant que ${contact}…`} aria-label={`Répondre en tant que ${contact}`}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />
         <PhotoPick pid={pid} value={photo} onChange={setPhoto} />
         <button className="y2k-btn" disabled={!text.trim() && !photo}>Envoyer</button>
@@ -412,12 +416,12 @@ function ChannelForm({ pid, ch, also, onSent }: { pid: string; ch: Channel; also
   const lore = useValue<string>("meta/loreDate") || LORE_DATE_DEFAULT;
   const p = useValue<Profile>(`phones/${pid}/profile`);
   const { write } = useRegieWriter(pid);
-  const [contact, setContact] = useState("");
-  const [sender, setSender] = useState("");
-  const [subject, setSubject] = useState("");
-  const [text, setText] = useState("");
+  const [contact, setContact] = useScopedDraft("", "regie-contact", pid, ch.app);
+  const [sender, setSender] = useScopedDraft("", "regie-sender", pid, ch.app, contact);
+  const [subject, setSubject] = useScopedDraft("", "regie-subject", pid, ch.app, contact.trim());
+  const [text, setText] = useScopedDraft("", "regie", pid, ch.app, contact.trim(), sender.trim(), "text");
+  const [photo, setPhoto] = useScopedDraft<string | null>(null, "regie", pid, ch.app, contact.trim(), sender.trim(), "photo");
   const [action, setAction] = useState(INSTA_ACTIONS[0]);
-  const [photo, setPhoto] = useState<string | null>(null);
   const names = useMemo(() => ch.names(list, shared), [ch, list, shared]);
   const has = (f: Field) => ch.fields.includes(f);
   const exists = names.some((n) => n.trim().toLowerCase() === contact.trim().toLowerCase());
@@ -502,11 +506,12 @@ function ChannelLive({ tab, ch, onGone }: { tab: Tab; ch: Channel; onGone: () =>
   const lore = useValue<string>("meta/loreDate") || LORE_DATE_DEFAULT;
   const p = useValue<Profile>(`phones/${pid}/profile`);
   const { write } = useRegieWriter(pid);
-  const [text, setText] = useState("");
-  const [photo, setPhoto] = useState<string | null>(null);
+
   const msgs: [string, LiveMsg][] = ch.messages ? ch.messages(item).slice(-40) : [];
   const lastNpcWho = [...msgs].reverse().find(([, m]) => m.npc)?.[1].who ?? "";
   const [sender, setSender] = useState(lastNpcWho);
+  const [text, setText] = useScopedDraft("", "regie", pid, ch.app, tid, sender, "text");
+  const [photo, setPhoto] = useScopedDraft<string | null>(null, "regie", pid, ch.app, tid, sender, "photo");
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => { box.current?.scrollTo({ top: 1e9 }); }, [msgs.length]);
   const name = ch.titleOf(item);
@@ -641,8 +646,8 @@ function GroupForm({ group, onSent }: { group: Group; onSent: (t: Tab) => void }
   const [sender, setSender] = useState<string | null>(null);
   const value = sender ?? defaultSender(msgs);
   const [npc, setNpc] = useState("");
-  const [text, setText] = useState("");
-  const [photo, setPhoto] = useState<string | null>(null);
+  const [text, setText] = useScopedDraft("", "regie", "group", group.tid, value, npc, "text");
+  const [photo, setPhoto] = useScopedDraft<string | null>(null, "regie", "group", group.tid, value, npc, "photo");
   const who = senderOf(value, npc);
   const label = !who ? "" : "npc" in who ? who.npc : names[who.pid] ?? who.pid;
   const ok = !!who && (!!text.trim() || !!photo);
@@ -701,8 +706,8 @@ function GroupLive({ tab }: { tab: Tab }) {
   const [sender, setSender] = useState<string | null>(null);
   const value = sender ?? (lastMdj ? (lastMdj[1].from === "npc" ? `npc:${lastMdj[1].npcName ?? ""}` : lastMdj[1].from) : defaultSender(raw));
   const [npc, setNpc] = useState("");
-  const [text, setText] = useState("");
-  const [photo, setPhoto] = useState<string | null>(null);
+  const [text, setText] = useScopedDraft("", "regie", "group", tab.tid, value, npc, "text");
+  const [photo, setPhoto] = useScopedDraft<string | null>(null, "regie", "group", tab.tid, value, npc, "photo");
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => { box.current?.scrollTo({ top: 1e9 }); }, [msgs.length]);
   if (!group) return <p className="hint regie-item">Groupe introuvable.</p>;

@@ -1,3 +1,4 @@
+import { useScopedDraft } from "../lib/useDraft";
 // Kit d'interface des apps : composants « natifs » iOS 6 / Android 4.1 (Jelly Bean) qui se
 // dessinent selon le téléphone affiché, + l'édition universelle des contenus.
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
@@ -203,15 +204,19 @@ const fieldsOf = (item: Record<string, Json>, only?: string[]): FieldSpec[] => {
 };
 
 /** `choices` : champs à valeur imposée, affichés en liste déroulante ([libellé, valeur]). */
-export type EditTarget = { path: string; title?: string; fields?: string[]; choices?: Record<string, [string, string][]> };
+export type EditTarget = { pending?: { template: Record<string, Json>; afterId?: string; atStart?: boolean }; path: string; title?: string; fields?: string[]; choices?: Record<string, [string, string][]> };
 
 /** Formulaire plein écran « Modifier » au style du système. */
 function ItemForm({ pid, target, onClose }: { pid: string; target: EditTarget; onClose: () => void }) {
   const { store } = useData();
-  const { write } = useWriter(pid);
+  const { write, insert } = useWriter(pid);
   const os = useOS();
-  const original = useMemo(() => (store.peek(target.path) ?? {}) as Record<string, Json>, [store, target.path]);
-  const [draft, setDraft] = useState<Record<string, Json>>(original);
+  const original = useMemo(() => target.pending?.template ?? (store.peek(target.path) ?? {}) as Record<string, Json>, [store, target]);
+  const [saved, persist] = useScopedDraft<Record<string, Json> | null>(null, "new-item", pid, target.path, target.pending?.afterId ?? "");
+  const [draft, setDraft] = useState<Record<string, Json>>(target.pending && saved ? saved : original);
+  useEffect(() => {
+    if (target.pending && draft !== original) persist(draft);
+  }, [draft]);
   const [uploading, setUploading] = useState<string | null>(null);
   const [uploadErr, setUploadErr] = useState<string | null>(null);
   const fields = fieldsOf(original, target.fields);
@@ -223,7 +228,12 @@ function ItemForm({ pid, target, onClose }: { pid: string; target: EditTarget; o
       if (v !== original[f.key]) patches[`${target.path}/${f.key}`] = v ?? null;
       if (f.kind === "dmy") for (const k of ["month", "year"]) if (draft[k] !== original[k]) patches[`${target.path}/${k}`] = draft[k] ?? null;
     }
-    if (Object.keys(patches).length) write(patches);
+    if (target.pending) {
+      const item = { ...original };
+      for (const [path, value] of Object.entries(patches)) item[path.slice(target.path.length + 1)] = value ?? null;
+      insert(target.path, item, target.pending);
+      persist(null);
+    } else if (Object.keys(patches).length) write(patches);
     onClose();
   };
   return (
@@ -330,6 +340,11 @@ export function useEditor(pid: string) {
   latest.current = { store, write, insert };
 
   const add = (listPath: string, template: Record<string, Json>, opts: { afterId?: string; atStart?: boolean; title?: string; fields?: string[]; choices?: EditTarget["choices"] } = {}) => {
+    // New posts, comments and mail stay private until OK.
+    if (/\/data\/(instagram\/posts|tumblr\/posts|mail)(\/|$)/.test(listPath)) {
+      setForm({ path: listPath, pending: { template, afterId: opts.afterId, atStart: opts.atStart }, title: opts.title, fields: opts.fields, choices: opts.choices });
+      return "";
+    }
     const id = latest.current.insert(listPath, template, opts);
     setForm({ path: `${listPath}/${id}`, title: opts.title ?? "Nouvel élément", fields: opts.fields, choices: opts.choices });
     return id;

@@ -1,3 +1,5 @@
+import { useIncomingCount, useReading } from "../lib/useReading";
+import { useScopedDraft } from "../lib/useDraft";
 // Kik Messenger (iOS 6.x, fin 2012) et Vine (iOS 1.x, début 2013) : deux réseaux sociaux,
 // avec leur DA d'époque et l'édition universelle (appui long / clic droit → Modifier, Ajouter
 // après, Supprimer ; bouton + pour créer).
@@ -5,7 +7,7 @@
 //          phones/{pid}/data/kik/{discussion}/messages/* { from: "me" | "them", text, time, status: S | D | R }
 //   Vine → phones/{pid}/data/vine/{post}                 { author?, name, handle, avatar, caption, src, likes, revines, comments, time }
 //          phones/{pid}/data/vineProfile                  { name, bio, avatar, followers, following }
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { Route, Routes, useNavigate, useParams } from "react-router-dom";
 import { mdiAccount, mdiCamera, mdiChevronRight, mdiCommentOutline, mdiDotsHorizontal, mdiHeart, mdiHeartOutline, mdiHome, mdiMenu,
   mdiPencil, mdiPlus, mdiRepeat, mdiSwapHorizontal, mdiTrendingUp } from "@mdi/js";
@@ -95,9 +97,13 @@ function KikList({ pid }: { pid: string }) {
 }
 
 function KikChatView({ pid }: { pid: string }) {
+  const { id = "" } = useParams();
+  return <KikThread key={pid + "/" + id} pid={pid} id={id} />;
+}
+
+function KikThread({ pid, id }: { pid: string; id: string }) {
   const os = useOS();
   const nav = useNavigate();
-  const { id = "" } = useParams();
   const base = `phones/${pid}/data/kik/${id}`;
   const stored = useValue<KikChat>(id === "__team" ? null : base);
   const chat = id === "__team" ? KIK_TEAM : stored ?? {};
@@ -105,21 +111,13 @@ function KikChatView({ pid }: { pid: string }) {
   const shown: [string, KikMsg][] = id === "__team" ? Object.entries(KIK_TEAM.messages ?? {}) : msgs;
   const ed = useEditor(pid);
   const { insert } = useWriter(pid);
-  const [text, setText] = useState("");
   const [asThem, setAsThem] = useState(false);
-  const scroller = useRef<HTMLDivElement>(null);
-  const follow = useRef(true);
-  const [away, setAway] = useState(false);
-  const bottom = () => {
-    follow.current = true;
-    setAway(false);
-    const el = scroller.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  };
-  useLayoutEffect(bottom, [base]);
+  const [text, setText] = useScopedDraft("", "kik", pid, id, asThem ? "them" : "me");
+  const { scroller, follow, away, bottom, onScroll } = useReading(base, shown.length);
   useLayoutEffect(() => {
     if (follow.current) bottom();
   }, [shown.length]);
+  const incoming = useIncomingCount(shown, away, "me");
   const editable = ed.canEdit && id !== "__team";
   const send = () => {
     if (!text.trim() || !editable) return;
@@ -135,11 +133,7 @@ function KikChatView({ pid }: { pid: string }) {
       <KikBar title={chat.name || "Kik"} onBack={() => nav(`/${pid}/kik`)} backLabel="Chats"
         right={editable ? <button className="kk-btn icon" aria-label="Edit chat" onClick={() => ed.edit({ path: base, fields: CHAT_FIELDS, title: "Discussion" })}><Glyph i={mdiDotsHorizontal} size={20} /></button> : undefined} />
       <div className="kk-viewport">
-        <div className="kk-scroll kk-thread" ref={scroller} onScroll={e => {
-          const el = e.currentTarget;
-          follow.current = el.scrollHeight - el.clientHeight - el.scrollTop <= 4;
-          setAway(!follow.current);
-        }}>
+        <div className="kk-scroll kk-thread" ref={scroller} onScroll={onScroll}>
           {shown.map(([mid, m], i) => {
             const me = m.from === "me";
             const prev = shown[i - 1]?.[1];
@@ -155,7 +149,7 @@ function KikChatView({ pid }: { pid: string }) {
           })}
           {shown.length === 0 && <Empty>Say hi!</Empty>}
         </div>
-        {away && <button className="kk-bottom" aria-label="Latest messages" onClick={bottom}>↓</button>}
+        {away && <button className="kk-bottom" aria-label="Latest messages" onClick={bottom}>↓{incoming > 0 && <b className="kk-count">{incoming}</b>}</button>}
       </div>
       <div className="kk-compose">
         {editable && <button className={`kk-who ${asThem ? "them" : ""}`} onClick={() => setAsThem((v) => !v)} title="Changer d'expéditeur"><Glyph i={mdiSwapHorizontal} size={14} />{asThem ? (chat.name || "Eux").split(" ")[0] : "Moi"}</button>}

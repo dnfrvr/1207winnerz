@@ -1,3 +1,4 @@
+import { useScopedDraft } from "../lib/useDraft";
 // Répondre, retweeter et mettre en favori (Twitter 2012).
 //   Réponse  → nouveau tweet partagé  feeds/tweets/{id}  { author, text: "@pseudo …", replyTo: chemin, replyToH }
 //   Retweet  → nouveau tweet partagé  feeds/tweets/{id}  { author, rtOf: chemin, rtSnap: { name, h, av, text, time } }
@@ -87,7 +88,7 @@ export function useTweetActions(pid: string) {
       ...tell(x.t, `${myName}: ${text}`, x.path) });
   };
 
-  return { counts, faved, rtd: (path: string) => !!myRt(path), repliesOf, toggleFav, toggleRt, reply: setReplying, replying, sendReply, closeReply: () => setReplying(null) };
+  return { pid, counts, faved, rtd: (path: string) => !!myRt(path), repliesOf, toggleFav, toggleRt, reply: setReplying, replying, sendReply, closeReply: () => setReplying(null) };
 }
 export type TweetActions = ReturnType<typeof useTweetActions>;
 
@@ -106,9 +107,9 @@ export function TweetActs({ x, acts, canAct, own }: { x: Target; acts: TweetActi
 }
 
 /** Fenêtre « nouveau tweet » / « réponse ». */
-export function Compose({ os, onClose, onSend, replyTo, initial = "" }: { os: string; onClose: () => void; onSend: (t: string) => void; replyTo?: Target; initial?: string }) {
-  const [t, setT] = useState(initial);
-  const send = () => { onSend(t.trim()); onClose(); };
+export function Compose({ pid, os, onClose, onSend, replyTo, initial = "" }: { pid: string; os: string; onClose: () => void; onSend: (t: string) => void; replyTo?: Target; initial?: string }) {
+  const [t, setT] = useScopedDraft(initial, "tweet", pid, replyTo?.path ?? "new");
+  const send = () => { onSend(t.trim()); setT(""); onClose(); };
   const title = replyTo ? "Reply" : os === "android" ? "Tweet" : "New Tweet";
   return (
     <div className={`tw-compose ${os}`}>
@@ -131,5 +132,5 @@ export function ReplyUI({ acts, os }: { acts: TweetActions; os: string }) {
   const x = acts.replying;
   if (!x) return null;
   const h = x.who.h ? (x.who.h.startsWith("@") ? x.who.h : `@${x.who.h}`) : "";
-  return <Compose key={x.path} os={os} replyTo={x} initial={h ? `${h} ` : ""} onClose={acts.closeReply} onSend={(text) => acts.sendReply(x, text)} />;
+  return <Compose pid={acts.pid} key={x.path} os={os} replyTo={x} initial={h ? `${h} ` : ""} onClose={acts.closeReply} onSend={(text) => acts.sendReply(x, text)} />;
 }

@@ -117,3 +117,4 @@
 .vn.android .vn-who b, .vn.android .vn-cap, .vn.android .vn-acts button, .vn.android .vn-counts, .vn.android .vn-prof, .vn.android .vn-menu-in button, .vn.android .vn-empty { font-family: var(--and-font); }
 .vn.android .vn-post { border-radius: 2px; }
 .vn.android .vn-acts button { border-radius: 2px; background: #f3f3f3; }
+.kk-count { position: absolute; top: -7px; right: -5px; min-width: 19px; padding: 1px 4px; background: #c62825; color: white; border: 1px solid white; border-radius: 12px; font: bold 12px/15px Arial; }

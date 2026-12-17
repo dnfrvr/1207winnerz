@@ -1,3 +1,4 @@
+import { useScopedDraft } from "../lib/useDraft";
 // Snapchat (2012), GroupMe (2012), Starbucks (2012), Fichiers (style Dropbox 2012).
 import { Glyph, Brand } from "../kit/glyph";
 import { mdiAccountMultiple, mdiFolder, mdiHeart, mdiHeartOutline, mdiMapMarker, mdiPlus, mdiSend, mdiStar } from "@mdi/js";
@@ -148,7 +149,7 @@ function GroupMeChat({ pid }: { pid: string }) {
   const av = useValue<string | { src?: string }>(`phones/${pid}/profile/avatar`);
   const myAvatar = typeof av === "string" ? av : av?.src;
   const ed = useEditor(pid);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useScopedDraft("", "groupme", pid, gid);
   // Groupe sans fil enregistré : on montre au moins son dernier message (« Nom: texte »), en lecture seule.
   const shown: [string, GmMsg][] = msgs.length ? msgs : g.last ? [["last", (() => { const m = g.last.match(/^([^:]{1,30}):\s*(.+)$/); return { from: m?.[1] ?? "", text: m?.[2] ?? g.last, time: g.time }; })()]] : [];
   const send = () => {

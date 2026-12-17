@@ -1,3 +1,5 @@
+import { useFeedScroll } from "../lib/useReading";
+import { useScopedDraft } from "../lib/useDraft";
 // Twitter pour iPhone 5 (sept. 2012) / Twitter pour Android 3.x (2012).
 // iOS : barre grise claire, onglets du bas Home / Connect / Discover / Me (maison, @, #, profil).
 // Android : barre d'action Holo claire (oiseau bleu) + onglets à icônes sous la barre.
@@ -47,12 +49,12 @@ function TwitterMain({ pid }: { pid: string }) {
   const decor = useList<Tweet>(`phones/${pid}/data/homeBaseTweets`);
   const users = useValue<Record<string, TwUser>>("shared/twitterUsers") ?? {};
   const fol = useFollows(pid, "twitter");
-  const [tab, setTabRaw] = useState(() => sessionStorage.getItem("tw-tab") ?? "home");
-  const setTab = (t: string) => { setTabRaw(t); try { sessionStorage.setItem("tw-tab", t); } catch { /* rien */ } };
+  const [tab, setTab] = useScopedDraft("home", "twitter-tab", pid);
   const openAcc = (key: string) => nav(`/${pid}/twitter/f/${encodeURIComponent(key)}`);
   const [compose, setCompose] = useState(false);
-  const [detail, setDetail] = useState<string | null>(null);
+  const [detail, setDetail] = useScopedDraft<string | null>(null, "twitter-detail", pid);
   // Notif « X replied / retweeted… » : ?t=chemin du tweet → on l'ouvre (avec ses réponses).
+  const feedRef = useFeedScroll(pid, "twitter/" + (detail ?? tab));
   const [params, setParams] = useSearchParams();
   const fromNotif = params.get("t");
   useEffect(() => { if (fromNotif) { setDetail(fromNotif); setParams({}, { replace: true }); } }, [fromNotif, setParams]);
@@ -157,7 +159,7 @@ function TwitterMain({ pid }: { pid: string }) {
           <button className="tw-ic" onClick={() => setCompose(true)} aria-label="Tweet" disabled={!ed.canEdit}><Glyph i={mdiFeather} size={18} /></button>
         </div>
       )}
-      <div className="tw-scroll">
+      <div ref={feedRef} className="tw-scroll">
         {detail ? detailView() : <>
         {tab === "me" && (
           <>
@@ -196,7 +198,7 @@ function TwitterMain({ pid }: { pid: string }) {
           ))}
         </div>
       )}
-      {compose && <Compose os={os} onClose={() => setCompose(false)} onSend={(text) => {
+      {compose && <Compose pid={pid} os={os} onClose={() => setCompose(false)} onSend={(text) => {
         const id = `t_${Date.now().toString(36)}`;
         ed.write({ [`feeds/tweets/${id}`]: { author: pid, text, time: msToLore(now), rp: 0, rt: 0, fav: 0, order: Date.now() } });
       }} />}

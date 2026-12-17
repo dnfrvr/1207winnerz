@@ -1,3 +1,4 @@
+import { useScopedDraft } from "../lib/useDraft";
 // Apps propres à certains persos : Grindr, Nike+ Running, SoundCloud, iNaturalist, Kindle,
 // Wikipédia, Reddit (Alien Blue), VPN — chacune dans son look de 2012.
 import { useState, type ReactNode } from "react";
@@ -96,8 +97,8 @@ function GrindrChat({ pid }: { pid: string }) {
   const dm = useValue<GDm>(path) ?? {};
   const thread = useList<{ from?: string; text?: string; time?: string }>(`${path}/thread`);
   const ed = useEditor(pid);
-  const [text, setText] = useState("");
   const [asThem, setAsThem] = useState(false);
+  const [text, setText] = useScopedDraft("", "grindr", pid, id, asThem ? "them" : "me");
   const send = () => { if (!text.trim()) return; ed.add(`${path}/thread`, { from: asThem ? "them" : "me", text: text.trim(), time: "" }, { title: "Message", fields: ["from", "text", "time"] }); setText(""); };
   return (
     <div className="app gr">

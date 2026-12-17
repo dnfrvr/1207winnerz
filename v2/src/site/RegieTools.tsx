@@ -1,3 +1,5 @@
+import { useScopedDraft } from "../lib/useDraft";
+import { useNpcTyping } from "./useNpcTyping";
 // Outils de la régie du MDJ, à côté des envois : fiches PNJ, scénarios (envois préparés lancés étape
 // par étape) et journal de séance. Tout ce que la régie écrit dans un téléphone
 // passe par `useRegieWriter`, qui ajoute une ligne au journal. Données de la régie sous `meta/regie/` (écriture réservée au MDJ).
@@ -200,13 +202,19 @@ export function Cues({ onSent }: { onSent: (t: Tab) => void }) {
   const { store, put } = useMeta();
   const { write } = useRegieWriter(PIDS[0]);
   const names = useFirstNames();
-  const [cid, setCid] = useState<string | null>(null);
+  const [cid, setCid] = useScopedDraft<string | null>(null, "regie-cue");
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
   const cur = cues.find(([id]) => id === cid) ?? cues[0];
   const curId = cur?.[0];
   const steps = byOrder(cur?.[1].steps);
   const next = steps.find(([, s]) => !s.done);
+
+  const sms = next?.[1].app === "messages" ? next[1] : null;
+  const threads = useValue<Record<string, Thread>>(sms ? "threads" : null);
+  const inbox = useValue<Record<string, InboxEntry>>(sms ? `phones/${sms.pid}/inbox` : null);
+  const tid = sms ? findNpcThread(sms.pid, sms.contact, threads, inbox) : null;
+  const typing = useNpcTyping(sms?.pid ?? "", tid);
 
   const create = (e: FormEvent) => {
     e.preventDefault();
@@ -217,11 +225,11 @@ export function Cues({ onSent }: { onSent: (t: Tab) => void }) {
   };
   const fire = async (sid: string, s: Step) => {
     if (busy) return;
+    typing(false);
     setBusy(true);
     try {
       const { patches, tab } = await stepPatches(store, s);
-      await write({ ...patches }, s.pid);
-      await put({ [`${REGIE}/cues/${curId}/steps/${sid}/done`]: Date.now() });
+      await write({ ...patches, [`${REGIE}/cues/${curId}/steps/${sid}/done`]: Date.now() }, s.pid);
       onSent(tab);
     } catch { alert("Envoi impossible."); } finally { setBusy(false); }
   };
@@ -257,12 +265,15 @@ export function Cues({ onSent }: { onSent: (t: Tab) => void }) {
             </li>
           ))}
         </ol>
+        {sms && tid && <button type="button" className="linkish" disabled={busy} onClick={() => typing(true)}>
+          Afficher « {sms.contact} écrit… » pendant 5 s
+        </button>}
         {next && <button className="y2k-btn" disabled={busy} onClick={() => fire(next[0], next[1])}>Envoyer l'étape suivante ({steps.findIndex(([id]) => id === next[0]) + 1}/{steps.length})</button>}
         <div className="regie-actions">
           {steps.some(([, s]) => s.done) && <button className="linkish" onClick={reset}><Glyph i={mdiRestore} size={13} /> Tout remettre à « pas envoyé »</button>}
           <button className="linkish danger" onClick={() => confirm(`Supprimer le scénario « ${cur[1].title} » ?`) && (put({ [`${REGIE}/cues/${curId}`]: null }), setCid(null))}>Supprimer le scénario</button>
         </div>
-        <StepForm key={curId} onAdd={(s) => put({ [`${REGIE}/cues/${curId}/steps/${store.newId("s")}`]: { ...s, order: Date.now() } as unknown as Json })} />
+        <StepForm key={curId} cueId={curId} onAdd={(s) => put({ [`${REGIE}/cues/${curId}/steps/${store.newId("s")}`]: { ...s, order: Date.now() } as unknown as Json })} />
       </>}
       <form className="regie-sub" onSubmit={create}>
         <label className="lbl" htmlFor="regie-cue-new">Nouveau scénario</label>
@@ -275,14 +286,14 @@ export function Cues({ onSent }: { onSent: (t: Tab) => void }) {
   );
 }
 
-function StepForm({ onAdd }: { onAdd: (s: Step) => void }) {
+function StepForm({ cueId, onAdd }: { cueId: string; onAdd: (s: Step) => void }) {
   const names = useFirstNames();
-  const [pid, setPid] = useState<string>(PIDS[0]);
-  const [app, setApp] = useState("messages");
-  const [contact, setContact] = useState("");
-  const [sender, setSender] = useState("");
-  const [subject, setSubject] = useState("");
-  const [text, setText] = useState("");
+  const [pid, setPid] = useScopedDraft<string>(PIDS[0], "step", cueId, "pid");
+  const [app, setApp] = useScopedDraft<string>("messages", "step", cueId, "app");
+  const [contact, setContact] = useScopedDraft<string>("", "step", cueId, "contact", pid, app);
+  const [sender, setSender] = useScopedDraft<string>("", "step", cueId, "sender", pid, app, contact);
+  const [subject, setSubject] = useScopedDraft<string>("", "step", cueId, "subject", pid, app, contact);
+  const [text, setText] = useScopedDraft<string>("", "step", cueId, "text", pid, app, contact, sender);
   const ch = channelOf(app);
   const has = (f: string) => !!ch?.fields.includes(f as never);
   const needsText = app === "messages" || (has("text") && app !== "gmail");

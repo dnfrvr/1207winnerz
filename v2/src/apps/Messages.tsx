@@ -1,13 +1,14 @@
+import { useIncomingCount, useReading } from "../lib/useReading";
 // Messages — iOS 6. Bulles brillantes bleues (iMessage) / vertes (SMS), en-têtes horodatés.
 // Édition « fluide » : on écrit dans la barre du bas comme sur un vrai téléphone ; appui long
 // sur une bulle → Modifier | Heure | Insérer après | Supprimer. Appui long sur une conversation
 // → feuille d'actions (supprimer, marquer non lue). Rien n'est jamais effacé : corbeille.
 import { useDraft } from "../lib/useDraft";
 import { Fragment, useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
-import { Route, Routes, useNavigate, useParams } from "react-router-dom";
+import { Route, Routes, useNavigate, useParams, useLocation } from "react-router-dom";
 import { useCanEdit, useData, useValue, useWriter } from "../data/hooks";
 import { orderBetween } from "../data/order";
-import { contactKey, localContactKey, findNpcThread, notifBody, notifPatch } from "../data/notify";
+import { type Notif, contactKey, localContactKey, findNpcThread, notifBody, notifPatch } from "../data/notify";
 import type { Json, Patches } from "../data/store";
 import { clockLabel, dayLabel, inboxLabel, loreBetween, loreNowMs, loreToMs, msToLore, parseDateField, stampLabel } from "../lib/loreTime";
 import { useOS } from "../phone/common";
@@ -16,7 +17,7 @@ import { canUpload, uploadImage } from "../lib/upload";
 import { AppFrame, BackButton, LORE_DATE_DEFAULT } from "../phone/IOSChrome";
 import { ActionSheet, Callout, PromptAlert, useLongPress, type SheetAction } from "../phone/Sheets";
 import { Glyph } from "../kit/glyph";
-import { mdiMagnify, mdiAccount, mdiCamera, mdiMessagePlus, mdiSend, mdiSquareEditOutline, mdiSwapHorizontal, mdiTrashCan } from "@mdi/js";
+import { mdiImageMultipleOutline, mdiMagnify, mdiAccount, mdiCamera, mdiMessagePlus, mdiSend, mdiSquareEditOutline, mdiSwapHorizontal, mdiTrashCan } from "@mdi/js";
 import "./messages.css";
 
 const PIDS = ["glinda", "eoghan", "drew", "elias"];
@@ -29,7 +30,7 @@ type Msg = { from: string; npcName?: string | null; text?: string; img?: string;
 type Presence = { readAt?: number; typing?: number; npcTyping?: number };
 const TYPING_MS = 12_000;
 type Thread = { isGroup?: boolean; deleted?: boolean; kind: "pair" | "group" | "local"; members?: Record<string, boolean>; name?: string; contact?: string | null };
-type InboxEntry = { contact?: string; threadId: string; unread?: boolean; isGroup?: boolean; deleted?: boolean; order?: number };
+type InboxEntry = { readAt?: number; contact?: string; threadId: string; unread?: boolean; isGroup?: boolean; deleted?: boolean; order?: number };
 
 // ── données ──────────────────────────────────────────────────────────────────
 const sortMsgs = (map: Record<string, Msg> | undefined) =>
@@ -125,6 +126,20 @@ export default function MessagesApp({ pid }: { pid: string }) {
 
 function Inbox({ pid, trash }: { pid: string; trash: boolean }) {
   const { rows, threads } = useInbox(pid);
+  const { session } = useData();
+  const drafts = useMemo(() => {
+    const found = new Map<string, string>();
+    try {
+      for (const key of Object.keys(sessionStorage)) {
+        if (!key.startsWith('["sms",')) continue;
+        const [, uid, phone, tid, sender, after] = JSON.parse(key);
+        if (uid !== session.uid || phone !== pid || after || (sender !== pid && session.role !== "mdj" && sender !== "npc")) continue;
+        const text = JSON.parse(sessionStorage.getItem(key) ?? "null");
+        if (typeof text === "string" && text.trim() && (sender === pid || !found.has(tid))) found.set(tid, text.trim());
+      }
+    } catch { /* private browsing */ }
+    return found;
+  }, [pid, session.uid, session.role]);
   const names = useNames();
   const canEdit = useCanEdit(pid);
   const { write } = useWriter(pid);
@@ -134,6 +149,7 @@ function Inbox({ pid, trash }: { pid: string; trash: boolean }) {
   const last = useLastMessages(rows.map(([t]) => t));
   const [sheet, setSheet] = useState<{ tid: string; e: InboxEntry; contact: string } | null>(null);
 
+  const inboxNotes = useValue<Record<string, Notif>>(`phones/${pid}/notifs`);
   const [filter, setFilter] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
   const query = contactKey(filter);
@@ -197,10 +213,12 @@ function Inbox({ pid, trash }: { pid: string; trash: boolean }) {
           const renderRow = ([tid, e]: typeof rows[number], primary: boolean) => {
             const contact = contactOf(pid, e, threads[tid], names);
             const lm = last[tid];
-            return <InboxRow key={tid} contact={contact}
+            return <InboxRow key={tid} contact={contact} draft={!trash && canEdit ? drafts.get(tid) : undefined}
               unread={primary && !open ? items.some(([, item]) => item.unread) : !!e.unread} dim={trash}
               when={lm ? inboxLabel(lm.ts, today) : ""} preview={lm ? lm.text || (lm.img ? "Photo" : "") : ""}
-              onOpen={() => nav(`/${pid}/messages/${tid}`)}
+              onOpen={() => nav(`/${pid}/messages/${tid}`, { state: {
+                unreadMessages: Object.values(inboxNotes ?? {}).filter(n => n?.thread === tid && !n.seen && n.msg).map(n => n.msg),
+              } })}
               onLong={canEdit ? () => setSheet({ tid, e, contact }) : undefined} />;
           };
           return <Fragment key={key}>
@@ -229,8 +247,8 @@ function NewButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-function InboxRow({ contact, unread, dim, when, preview, onOpen, onLong }: {
-  contact: string; unread: boolean; dim: boolean; when: string; preview: string; onOpen: () => void; onLong?: () => void;
+function InboxRow({ contact, draft, unread, dim, when, preview, onOpen, onLong }: {
+  contact: string; draft?: string; unread: boolean; dim: boolean; when: string; preview: string; onOpen: () => void; onLong?: () => void;
 }) {
   const lp = useLongPress(() => onLong?.());
   const os = useOS();
@@ -242,7 +260,7 @@ function InboxRow({ contact, unread, dim, when, preview, onOpen, onLong }: {
           : <span className="dot">{unread && <i />}</span>}
         <span className="body">
           <span className="top"><span className="who">{contact}</span><span className="when">{when}</span></span>
-          <span className="prev">{preview}</span>
+          <span className="prev">{draft ? <><b className="msg-draft">Draft · </b>{draft}</> : preview}</span>
         </span>
         <span className="chev">›</span>
       </button>
@@ -253,6 +271,10 @@ function InboxRow({ contact, unread, dim, when, preview, onOpen, onLong }: {
 // ── conversation ─────────────────────────────────────────────────────────────
 function Conversation({ pid }: { pid: string }) {
   const { tid = "" } = useParams();
+  return <ThreadView key={pid + "/" + tid} pid={pid} tid={tid} />;
+}
+
+function ThreadView({ pid, tid }: { pid: string; tid: string }) {
   const thread = useValue<Thread>(`threads/${tid}`);
   const entry = useValue<InboxEntry>(`phones/${pid}/inbox/${tid}`);
   const raw = useValue<Record<string, Msg>>(`threadMessages/${tid}`);
@@ -283,31 +305,47 @@ function Conversation({ pid }: { pid: string }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [timeFor, setTimeFor] = useState<string | null>(null);
 
-  const scroller = useRef<HTMLDivElement>(null);
-  const follow = useRef(true);
-  const [away, setAway] = useState(false);
+  // Snapshot before the phone marks notifications seen. Never move the divider on a live update.
+  const location = useLocation();
+  const notes = useValue<Record<string, Notif>>(`phones/${pid}/notifs`);
+  const [pending] = useState(() => new Set<string>(location.state?.unreadMessages ?? []));
+  const [divider, setDivider] = useState<string | null>();
+  const unseen = useMemo(() => new Set(Object.values(notes ?? {})
+    .filter(n => n?.thread === tid && !n.seen && n.msg).map(n => n.msg)), [notes, tid]);
+  const firstUnread = divider !== undefined ? divider ?? undefined :
+    msgs.find(([id, m]) => m.from !== pid && (pending.has(id) || unseen.has(id)))?.[0]
+    ?? (entry?.unread ? msgs.find(([, m]) => m.from !== pid && !!entry.readAt && m.ts > entry.readAt)?.[0]
+      ?? [...msgs].reverse().find(([, m]) => m.from !== pid)?.[0] : undefined);
+  useLayoutEffect(() => {
+    if (msgs.length && divider === undefined && (entry || notes || firstUnread)) setDivider(firstUnread ?? null);
+  }, [msgs.length, entry, notes, firstUnread, divider]);
+  const { scroller, follow, away, bottom, onScroll } = useReading(`sms/${pid}/${tid}`, msgs.length, firstUnread);
+  const incomingCount = useIncomingCount(msgs, away, pid);
+  const photos = useMemo(() => msgs.filter(([, m]) => !!m.img), [msgs]);
+  const [gallery, setGallery] = useState(false);
+  const [photo, setPhoto] = useState<string | null>(null);
+  const previousTail = useRef<string>();
+  useLayoutEffect(() => {
+    const tail = previousTail.current;
+    previousTail.current = msgs[msgs.length - 1]?.[0];
+    if (!tail || follow.current || firstUnread || tail === previousTail.current) return;
+    const i = msgs.findIndex(([id]) => id === tail);
+    const incoming = i >= 0 && msgs.slice(i + 1).find(([, m]) => m.from !== pid);
+    if (incoming) setDivider(incoming[0]);
+  }, [msgs, firstUnread, pid]);
   const [search, setSearch] = useState<string | null>(null);
   const [index, setIndex] = useState(0);
   const query = search?.trim().toLowerCase();
   const matches = useMemo(() => query ? msgs.filter(([, m]) => m.text?.toLowerCase().includes(query)) : [], [msgs, query]);
   const position = Math.min(index, matches.length - 1);
-  const hit = matches[position]?.[0];
+  const spotlight = location.state?.spotlight as string | undefined;
+  const hit = search === null && spotlight && msgs.some(([id]) => id === spotlight) ? spotlight : matches[position]?.[0];
   const selected = useRef<HTMLDivElement>(null);
-  const bottom = () => {
-    follow.current = true;
-    setAway(false);
-    const el = scroller.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  };
-  useLayoutEffect(() => {
-    setSearch(null);
-    bottom();
-  }, [pid, tid]);
   useLayoutEffect(() => {
     if (!hit || !selected.current) return;
     follow.current = false;
     selected.current.scrollIntoView({ block: "center" });
-  }, [hit, query]);
+  }, [hit, query, location.key]);
 
   // ── « Read 2:02 PM » / « Delivered » et « en train d'écrire » (iMessage seulement, comme en 2012).
   const members = Object.keys(thread?.members ?? {});
@@ -402,7 +440,9 @@ function Conversation({ pid }: { pid: string }) {
   const android = os === "android";
   return (
     <AppFrame title={contact} left={<BackButton to={`/${pid}/messages`} label="Messages" />} bodyClass="conv-wrap"
-      right={<button className="msg-find" aria-label="Search messages" onClick={() => { setIndex(0); setSearch(search === null ? "" : null); }}><Glyph i={mdiMagnify} size={21} /></button>}>
+      right={<>
+        {photos.length > 0 && <button className="msg-find" aria-label="Shared photos" onClick={() => setGallery(true)}><Glyph i={mdiImageMultipleOutline} size={19} /></button>}
+        <button className="msg-find" aria-label="Search messages" onClick={() => { setIndex(0); setSearch(search === null ? "" : null); }}><Glyph i={mdiMagnify} size={21} /></button></>}>
       {search !== null && <div className="msg-search">
         <input autoFocus type="search" placeholder="Search messages" aria-label="Search this conversation" value={search}
           onChange={e => { setSearch(e.target.value); setIndex(0); }}
@@ -416,11 +456,7 @@ function Conversation({ pid }: { pid: string }) {
         <button aria-label="Close search" onClick={() => setSearch(null)}>×</button>
       </div>}
       <div className="msg-viewport">
-      <div className="conv" ref={scroller} onScroll={e => {
-        const el = e.currentTarget;
-        follow.current = el.scrollHeight - el.clientHeight - el.scrollTop <= 4;
-        setAway(!follow.current);
-      }}>
+      <div className="conv" ref={scroller} onScroll={onScroll}>
         {msgs.map(([id, m], i) => {
           // iOS : en-tête horodaté après 1 h de silence. Android : pastille à chaque changement de jour.
           const showStamp = android ? (i === 0 || dayLabel(m.ts) !== dayLabel(prevTs)) : (i === 0 || m.ts - prevTs > 60 * 60_000);
@@ -430,6 +466,7 @@ function Conversation({ pid }: { pid: string }) {
           const showSender = isGroup && !mine && (!prevM || prevM.from !== m.from || prevM.npcName !== m.npcName);
           return (
             <div key={id} ref={hit === id ? selected : undefined} className={hit === id ? "msg-hit" : undefined}>
+              {id === firstUnread && <div className="msg-unread" role="separator">New messages</div>}
               {showStamp && m.ts > 0 && (android
                 ? <div className="day-pill"><span>{dayLabel(m.ts)}</span></div>
                 : <div className="stamp">{stampLabel(m.ts)}</div>)}
@@ -446,10 +483,10 @@ function Conversation({ pid }: { pid: string }) {
           );
         })}
         {receipt && <div className="receipt">{receipt}</div>}
-        {imsg && typingSeen && <div className="line them"><div className="bubble them typing" aria-label="Typing"><i /><i /><i /></div></div>}
+        {(imsg || isLocal) && typingSeen && <div className="line them"><div className="bubble them typing" aria-label="Typing"><i /><i /><i /></div></div>}
         {msgs.length === 0 && <div className="msg-empty">Aucun message</div>}
       </div>
-      {away && <button className="msg-bottom" aria-label="Latest messages" onClick={() => { setSearch(null); bottom(); }}>↓</button>}
+      {away && <button className="msg-bottom" aria-label="Latest messages" onClick={() => { setSearch(null); bottom(); }}>↓{incomingCount > 0 && <b className="msg-count">{incomingCount}</b>}</button>}
       </div>
       {insertAfter && (
         <div className="insert-banner">
@@ -461,6 +498,16 @@ function Conversation({ pid }: { pid: string }) {
         <Composer key={draftKey} draftKey={draftKey} pid={pid} sms={sms} onSend={send} onTyping={imsg ? setTyping : undefined}
           who={senders.length > 1 ? senderLabel : null} onToggleWho={() => setSenderIdx((i) => (i + 1) % senders.length)} />
       )}
+      {gallery && <div className="msg-gallery" role="dialog" aria-label="Shared photos" onKeyDown={e => {
+        if (e.key === "Escape") { e.preventDefault(); if (photo) setPhoto(null); else setGallery(false); }
+      }}>
+        <header><button autoFocus onClick={() => photo ? setPhoto(null) : setGallery(false)}>{photo ? "Photos" : "Done"}</button>
+          <b>{photos.length} {photos.length === 1 ? "photo" : "photos"}</b></header>
+        {photo ? <button className="msg-full" onClick={() => setPhoto(null)}><img src={img(photo)} alt="Shared photo" /></button>
+          : <div className="msg-thumbs">{photos.map(([id, m]) =>
+            <button key={id} onClick={() => setPhoto(m.img!)}><img loading="lazy" src={img(m.img!)} alt={m.time || "Shared photo"} /></button>
+          )}</div>}
+      </div>}
       {callout && (() => {
         const m = msgs.find(([id]) => id === callout.id)?.[1];
         return m ? <Callout x={callout.x} y={callout.y} items={menuFor(callout.id, m)} onClose={() => setCallout(null)} /> : null;

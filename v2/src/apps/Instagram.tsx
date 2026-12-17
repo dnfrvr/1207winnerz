@@ -1,8 +1,10 @@
+import { useFeedScroll } from "../lib/useReading";
+import { useScopedDraft } from "../lib/useDraft";
 // Instagram 3 (2012) : barre bleu-gris avec le logo manuscrit, barre d'onglets sombre avec le
 // bouton photo bleu en relief, fil, profil (statistiques + grille), publications où l'on est
 // identifié par un autre perso.
-import { useState } from "react";
-import { Route, Routes, useNavigate, useParams } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Route, Routes, useNavigate, useSearchParams, useParams } from "react-router-dom";
 import { useList, useValue } from "../data/hooks";
 import { newestFirst } from "../lib/loreTime";
 import { img } from "../lib/img";
@@ -59,8 +61,11 @@ function Shell({ pid }: { pid: string }) {
   const os = useOS();
   const nav = useNavigate();
   // ?tab=news : une notif d'activité ouvre directement l'onglet Activité.
-  const [tab, setTab] = useState(() => new URLSearchParams(location.search).get("tab") ?? sessionStorage.getItem("ig-tab") ?? "home");
-  const go = (t: string) => { setTab(t); try { sessionStorage.setItem("ig-tab", t); } catch { /* rien */ } };
+  const [tab, go] = useScopedDraft("home", "instagram-tab", pid);
+  const [params, setParams] = useSearchParams();
+  useEffect(() => {
+    if (params.get("tab") === "news") { go("news"); setParams({}, { replace: true }); }
+  }, [params]);
   return (
     <div className={`app ig ${os}`}>
       <StatusBar />
@@ -87,11 +92,12 @@ function Feed({ pid }: { pid: string }) {
   const now = loreNowMs(useValue<string>("meta/loreDate") || LORE_DATE_DEFAULT);
   // Fil : les persos + les comptes suivis (Cynthia, marques, stars…).
   type Item = { owner: string; id: string; post: Post; follow?: (typeof fol.posts)[number] };
+  const feedRef = useFeedScroll(pid, "instagram");
   const feed = newestFirst<Item>([...chars, ...fol.posts.map((x) => ({ owner: "", id: x.key, post: x.post as Post, follow: x }))], (f) => f.post.date);
   return (
     <>
       <Bar left={<BarBack onClick={() => nav(`/${pid}/home`)} label="Home" />} right={<button className="ig-btn"><Icon name="refresh" size={16} /></button>} />
-      <div className="ig-scroll">
+      <div ref={feedRef} className="ig-scroll">
         {feed.map((f) => {
           const x = f.follow;
           if (!x) return <PostCard key={`${f.owner}/${f.id}`} pid={pid} owner={f.owner} id={f.id} post={f.post} />;
