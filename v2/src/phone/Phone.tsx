@@ -455,8 +455,8 @@ function AppIcon({ pid, id, src, label, badge }: { pid: string; id: string; src?
 
 const PER_PAGE = { ios: 20, android: 20 };
 
-// Apps ajoutées par le code (pas d'éditeur d'écran d'accueil) : Passbook / Wallet pour la carte étudiante.
-const EXTRA_APPS: Record<string, string[]> = { elias: ["passbook"], drew: ["passbook"] };
+// Apps ajoutées par le code (pas d'éditeur d'écran d'accueil) : Passbook / Wallet pour la carte étudiante, ask.fm.
+const EXTRA_APPS: Record<string, string[]> = { elias: ["passbook", "askfm"], drew: ["passbook", "askfm"] };
 
 function useHomeApps(pid: string) {
   const home = useValue<Home>(`phones/${pid}/home`) ?? {};

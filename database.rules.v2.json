@@ -18,6 +18,13 @@
       "$pid": {
         ".write": "root.child('users/' + auth.uid + '/phone').val() === $pid || root.child('users/' + auth.uid + '/role').val() === 'mdj'",
         ".validate": "newData.exists() || root.child('users/' + auth.uid + '/role').val() === 'mdj'",
+        "data": {
+          "askfm": {
+            "$qid": {
+              ".write": "!data.exists() && root.child('users/' + auth.uid + '/phone').exists() && newData.child('q').isString() && newData.child('q').val().length <= 300 && !newData.child('a').exists()"
+            }
+          }
+        },
         "notifs": {
           "$nid": {
             ".write": "!data.exists() && newData.exists() && root.child('users/' + auth.uid + '/phone').exists()"

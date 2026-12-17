@@ -7,7 +7,8 @@
 import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { mdiHeart, mdiHeartOutline, mdiPlus } from "@mdi/js";
-import { useList, useValue } from "../data/hooks";
+import { useData, useList, useValue, useWriter } from "../data/hooks";
+import { notifPatch } from "../data/notify";
 import { img } from "../lib/img";
 import { BarBack, StatusBar } from "../phone/IOSChrome";
 import { useOS } from "../phone/common";
@@ -55,9 +56,25 @@ export function AskFmApp({ pid }: { pid: string }) {
   const user = prof.user ?? me?.ig ?? pid;
   const [draft, setDraft] = useState("");
   const [anon, setAnon] = useState(true);
+  // Un autre joueur peut poser une question (anonyme ou signée) : elle arrive sans réponse,
+  // en tête de liste, et une notif tombe sur le téléphone du propriétaire.
+  const { session, store } = useData();
+  const { write } = useWriter(pid);
+  const canAsk = ed.canEdit || !!session.phone;
   const ask = () => {
-    if (!draft.trim()) return;
-    ed.add(path, { q: draft.trim(), a: "", from: anon ? "Anonymous" : "", time: "just now", likes: 0 }, { atStart: true, title: "Question", fields: QA_FIELDS });
+    const q = draft.trim();
+    if (!q) return;
+    if (ed.canEdit) {
+      ed.add(path, { q, a: "", from: anon ? "Anonymous" : "", time: "just now", likes: 0 }, { atStart: true, title: "Question", fields: QA_FIELDS });
+    } else {
+      const from = anon ? "Anonymous" : (chars[session.phone!]?.name ?? session.phone!);
+      const orders = list.map(([, x]) => x.order ?? 0);
+      const order = (orders.length ? Math.min(...orders) : 2000) - 1000;
+      write({
+        [`${path}/${store.newId("i")}`]: { q, from, time: "just now", likes: 0, order },
+        ...notifPatch(pid, { app: "askfm", title: "ask.fm", body: anon ? `Anonymous: ${q}` : `${from}: ${q}`, link: "askfm" }),
+      });
+    }
     setDraft("");
   };
   return (
@@ -72,8 +89,8 @@ export function AskFmApp({ pid }: { pid: string }) {
         </Press>
         <div className="af2-ask">
           <b>Ask @{user}</b>
-          <textarea value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="What, when, why… ask" maxLength={300} disabled={!ed.canEdit} />
-          <div><label><input type="checkbox" checked={anon} onChange={(e) => setAnon(e.target.checked)} /> Ask anonymously</label><button onClick={ask} disabled={!ed.canEdit || !draft.trim()}>Ask</button></div>
+          <textarea value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="What, when, why… ask" maxLength={300} disabled={!canAsk} />
+          <div><label><input type="checkbox" checked={anon} onChange={(e) => setAnon(e.target.checked)} /> Ask anonymously</label><button onClick={ask} disabled={!canAsk || !draft.trim()}>Ask</button></div>
         </div>
         <div className="af2-count">{list.length} answers</div>
         {list.map(([id, x]) => (
