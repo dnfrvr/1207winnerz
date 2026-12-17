@@ -463,7 +463,11 @@ function useHomeApps(pid: string) {
   const dock = home.dock ?? [];
   const listed = home.apps ?? [];
   const extra = (EXTRA_APPS[pid] ?? []).filter((a) => !listed.includes(a) && !dock.includes(a));
-  const apps = [...listed, ...extra].filter((a) => !dock.includes(a));
+  const placeAsk = pid === "drew" || pid === "elias";
+  const apps = [...listed, ...extra].filter((a) => !dock.includes(a) && !(placeAsk && a === "askfm"));
+  if (placeAsk && !dock.includes("askfm")) {
+    apps.splice(Math.min(apps.indexOf("twitter") + 1, 3), 0, "askfm");
+  }
   return { dock, apps };
 }
 

@@ -50,9 +50,15 @@ export const ANDROID_APP_COLORS: Record<string, string> = {
 };
 
 /** Icônes Android fournies par le code, quand la base n'en définit pas (shared/androidIcons). */
-export const ANDROID_ICON_DEFAULTS: Record<string, string> = { passbook: "/assets/icons/wallet-android.png" };
+export const ANDROID_ICON_DEFAULTS: Record<string, string> = {
+  passbook: "/assets/icons/wallet-android.png",
+  askfm: "/assets/seed/askfm-android.png",
+};
 // Icônes iOS de repli quand le profil n'en définit pas (Passbook ajouté à Elias par le code).
-const IOS_ICON_DEFAULTS: Record<string, string> = { passbook: "/assets/seed/86c9eafcd0c35d63f68d13737a04ac4c.jpg" };
+const IOS_ICON_DEFAULTS: Record<string, string> = {
+  passbook: "/assets/seed/86c9eafcd0c35d63f68d13737a04ac4c.jpg",
+  askfm: "/assets/seed/007dc0b5e6f1983096247a7c3f94ba7c.jpg",
+};
 /** Icône d'une app iOS (springboard, notifs). Fichiers : icône iCloud alu, la même sur les quatre iPhone. */
 export const iosIcon = (id: string, appIcons?: Record<string, string>) =>
   id === "files" ? "/assets/icons/files-ios.png" : appIcons?.[id] ?? IOS_ICON_DEFAULTS[id];
