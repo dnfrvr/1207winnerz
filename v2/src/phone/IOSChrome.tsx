@@ -10,13 +10,24 @@ import { ANDROID_APP_COLORS, ANDROID_ICON_DEFAULTS, ANDROID_LIGHT_BARS, NavDirCt
 export { LORE_DATE_DEFAULT, NavDirCtx, useClock, useLoreDate, type NavDir } from "./common";
 
 /** `locked` : écran verrouillé d'iOS 6 — un cadenas remplace l'heure (déjà affichée en grand). */
+function scrollToTop(event: React.MouseEvent<HTMLDivElement>) {
+  const app = event.currentTarget.closest(".app");
+  if (!app) return;
+  for (const el of app.querySelectorAll<HTMLElement>("div, main, section, ul")) {
+    if (el.scrollTop > 0 && /auto|scroll/.test(getComputedStyle(el).overflowY)) {
+      el.scrollTop = 0;
+      break;
+    }
+  }
+}
+
 export function StatusBar({ variant = "opaque", locked = false }: { variant?: "opaque" | "translucent" | "clear"; locked?: boolean }) {
   const os = useOS();
   const time = useClock();
   const { saving } = useData();
   if (os === "android") return <AndroidStatusBar variant={variant} saving={saving > 0} time={time} />;
   return (
-    <div className={`ios-status ${variant}`}>
+    <div onDoubleClick={scrollToTop} className={`ios-status ${variant}`}>
       <div className="left">
         <span className="bars">{[4, 6, 8, 10].map((h) => <i key={h} style={{ height: h }} />)}</span>
         <span>AT&amp;T</span>
@@ -32,7 +43,7 @@ export function StatusBar({ variant = "opaque", locked = false }: { variant?: "o
 
 function AndroidStatusBar({ variant, saving, time }: { variant: string; saving: boolean; time: string }) {
   return (
-    <div className={`and-status ${variant}`}>
+    <div onDoubleClick={scrollToTop} className={`and-status ${variant}`}>
       <div className="left">{saving && <span className="and-sync" title="Syncing…" />}</div>
       <div className="right">
         <svg width="15" height="12" viewBox="0 0 20 16" aria-hidden><path d="M0.5 6.5 Q10 -1.5 19.5 6.5 L17 9 Q10 3.5 3 9 Z M4 10 Q10 5.5 16 10 L13.5 12.5 Q10 9 6.5 12.5 Z M7 13 Q10 10.5 13 13 L11.2 14.8 Q10 13.5 8.8 14.8 Z" fill="#33b5e5" /><circle cx="10" cy="16" r="1.8" fill="#33b5e5" /></svg>

@@ -29,6 +29,8 @@
 .kk-st.D { color: #6aa317; }
 .kk-st.R { color: #2f8fd6; }
 
+.kk-viewport { position: relative; display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.kk-bottom { position: absolute; right: 9px; bottom: 8px; width: 34px; height: 34px; border-radius: 50%; background: linear-gradient(#68ba39,#39821a); color: white; font: bold 21px Arial; box-shadow: 0 1px 4px #0005; }
 .kk-thread { display: flex; flex-direction: column; gap: 4px; padding: 10px 8px 12px; background: #f1f1f1; }
 .kk-line { display: flex; flex-direction: column; max-width: 78%; }
 .kk-line.me { align-self: flex-end; align-items: flex-end; }

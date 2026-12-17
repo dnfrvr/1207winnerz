@@ -5,7 +5,7 @@
 //          phones/{pid}/data/kik/{discussion}/messages/* { from: "me" | "them", text, time, status: S | D | R }
 //   Vine → phones/{pid}/data/vine/{post}                 { author?, name, handle, avatar, caption, src, likes, revines, comments, time }
 //          phones/{pid}/data/vineProfile                  { name, bio, avatar, followers, following }
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Route, Routes, useNavigate, useParams } from "react-router-dom";
 import { mdiAccount, mdiCamera, mdiChevronRight, mdiCommentOutline, mdiDotsHorizontal, mdiHeart, mdiHeartOutline, mdiHome, mdiMenu,
   mdiPencil, mdiPlus, mdiRepeat, mdiSwapHorizontal, mdiTrendingUp } from "@mdi/js";
@@ -107,11 +107,23 @@ function KikChatView({ pid }: { pid: string }) {
   const { insert } = useWriter(pid);
   const [text, setText] = useState("");
   const [asThem, setAsThem] = useState(false);
-  const end = useRef<HTMLDivElement>(null);
-  useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [shown.length]);
+  const scroller = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  const [away, setAway] = useState(false);
+  const bottom = () => {
+    follow.current = true;
+    setAway(false);
+    const el = scroller.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  };
+  useLayoutEffect(bottom, [base]);
+  useLayoutEffect(() => {
+    if (follow.current) bottom();
+  }, [shown.length]);
   const editable = ed.canEdit && id !== "__team";
   const send = () => {
     if (!text.trim() || !editable) return;
+    bottom();
     insert(`${base}/messages`, asThem ? { from: "them", text: text.trim(), time: "" } : { from: "me", text: text.trim(), time: "", status: "D" });
     setText("");
   };
@@ -122,22 +134,28 @@ function KikChatView({ pid }: { pid: string }) {
       <StatusBar />
       <KikBar title={chat.name || "Kik"} onBack={() => nav(`/${pid}/kik`)} backLabel="Chats"
         right={editable ? <button className="kk-btn icon" aria-label="Edit chat" onClick={() => ed.edit({ path: base, fields: CHAT_FIELDS, title: "Discussion" })}><Glyph i={mdiDotsHorizontal} size={20} /></button> : undefined} />
-      <div className="kk-scroll kk-thread">
-        {shown.map(([mid, m], i) => {
-          const me = m.from === "me";
-          const prev = shown[i - 1]?.[1];
-          return (
-            <div key={mid} className={`kk-line ${me ? "me" : "them"}`}>
-              {m.time && m.time !== prev?.time && <div className="kk-stamp">{m.time}</div>}
-              <Press className="kk-bubble" onLong={editable ? ed.itemLong(`${base}/messages`, mid, { fields: MSG_FIELDS, label: m.text, template }) : undefined}>
-                {m.text}
-              </Press>
-              {me && mid === lastMine && <span className={`kk-st ${m.status ?? "S"}`} title={m.status === "R" ? "Read" : m.status === "D" ? "Delivered" : "Sent"}>{m.status ?? "S"}</span>}
-            </div>
-          );
-        })}
-        {shown.length === 0 && <Empty>Say hi!</Empty>}
-        <div ref={end} />
+      <div className="kk-viewport">
+        <div className="kk-scroll kk-thread" ref={scroller} onScroll={e => {
+          const el = e.currentTarget;
+          follow.current = el.scrollHeight - el.clientHeight - el.scrollTop <= 4;
+          setAway(!follow.current);
+        }}>
+          {shown.map(([mid, m], i) => {
+            const me = m.from === "me";
+            const prev = shown[i - 1]?.[1];
+            return (
+              <div key={mid} className={`kk-line ${me ? "me" : "them"}`}>
+                {m.time && m.time !== prev?.time && <div className="kk-stamp">{m.time}</div>}
+                <Press className="kk-bubble" onLong={editable ? ed.itemLong(`${base}/messages`, mid, { fields: MSG_FIELDS, label: m.text, template }) : undefined}>
+                  {m.text}
+                </Press>
+                {me && mid === lastMine && <span className={`kk-st ${m.status ?? "S"}`} title={m.status === "R" ? "Read" : m.status === "D" ? "Delivered" : "Sent"}>{m.status ?? "S"}</span>}
+              </div>
+            );
+          })}
+          {shown.length === 0 && <Empty>Say hi!</Empty>}
+        </div>
+        {away && <button className="kk-bottom" aria-label="Latest messages" onClick={bottom}>↓</button>}
       </div>
       <div className="kk-compose">
         {editable && <button className={`kk-who ${asThem ? "them" : ""}`} onClick={() => setAsThem((v) => !v)} title="Changer d'expéditeur"><Glyph i={mdiSwapHorizontal} size={14} />{asThem ? (chat.name || "Eux").split(" ")[0] : "Moi"}</button>}

@@ -16,27 +16,41 @@ export type Notif = {
   seen?: boolean;
 };
 
-export type Thread = { kind: "pair" | "group" | "local"; members?: Record<string, boolean>; name?: string; contact?: string | null };
+export type Thread = { isGroup?: boolean; deleted?: boolean; kind: "pair" | "group" | "local"; members?: Record<string, boolean>; name?: string; contact?: string | null };
 export type InboxEntry = { contact?: string; threadId?: string; unread?: boolean; deleted?: boolean; order?: number };
 export type Msg = { from: string; npcName?: string | null; text?: string; img?: string; time?: string; order?: number; deleted?: boolean;
   pair?: string /* photo et texte envoyés ensemble = 2 messages liés */; byMdj?: boolean };
 
-const norm = (s?: string | null) => (s ?? "").trim().toLowerCase().normalize("NFKC");
+// Ignore decorative emoji and invisible separators in phone contact labels.
+export function contactKey(name: string) {
+  return name.normalize("NFKC").toLowerCase()
+    .replace(/[\p{Extended_Pictographic}\u200b-\u200f\ufe0f\p{Emoji_Modifier}]/gu, "")
+    .trim().replace(/\s+/g, " ") || name.trim().toLowerCase();
+}
+
+// Only this phone uses both labels for the same contact.
+export function localContactKey(pid: string, name: string) {
+  const key = contactKey(name);
+  return pid === "glinda" && key === "morgane (police)" ? "morgane" : key;
+}
 
 /** Contacts PNJ (fils locaux) d'un téléphone : [{ tid, contact }], du plus récent au plus ancien. */
 export function npcContacts(pid: string, threads: Record<string, Thread> | undefined, inbox: Record<string, InboxEntry> | undefined) {
   const out: { tid: string; contact: string }[] = [];
   for (const [tid, t] of Object.entries(threads ?? {})) {
-    if (!t || t.kind !== "local" || !t.members?.[pid]) continue;
+    if (!t || t.kind !== "local" || t.deleted || t.isGroup || !t.members?.[pid]) continue;
     const contact = inbox?.[tid]?.contact || t.contact;
     if (contact) out.push({ tid, contact });
   }
-  return out.sort((a, b) => (inbox?.[b.tid]?.order ?? 0) - (inbox?.[a.tid]?.order ?? 0));
+  return out.sort((a, b) => Number(!!inbox?.[a.tid]?.deleted) - Number(!!inbox?.[b.tid]?.deleted)
+    || (inbox?.[b.tid]?.order ?? 0) - (inbox?.[a.tid]?.order ?? 0));
 }
 
 /** Fil local existant avec ce contact (nom comparé sans casse ni espaces autour). */
 export const findNpcThread = (pid: string, contact: string, threads: Record<string, Thread> | undefined, inbox: Record<string, InboxEntry> | undefined) =>
-  npcContacts(pid, threads, inbox).find((c) => norm(c.contact) === norm(contact))?.tid ?? null;
+  npcContacts(pid, threads, inbox)
+    .filter(c => !inbox?.[c.tid]?.deleted && localContactKey(pid, c.contact) === localContactKey(pid, contact))
+    .sort((a, b) => Number(contactKey(b.contact) === "morgane (police)") - Number(contactKey(a.contact) === "morgane (police)"))[0]?.tid ?? null;
 
 /** Heure lore et ordre d'un nouveau message placé à la fin du fil. */
 export function nextSlot(msgs: Record<string, Msg> | undefined, lore: string) {

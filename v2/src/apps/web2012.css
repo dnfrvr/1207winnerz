@@ -70,3 +70,6 @@
 .af2-target select { flex: 1; min-width: 0; padding: 6px; border: 1px solid #ccc; border-radius: 4px; background: #fff; color: #193d5e; }
 .af2-ask, .af2-qa { overflow-wrap: anywhere; }
 .af2-ask small { font: 12px var(--ios-font); color: #555; }
+
+.af2-limit { float: right; color: #526477; font-weight: normal; }
+.af2-signed { background: #fff1cd; color: #783700; padding: 5px; font: bold 12px var(--ios-font); }

@@ -2,11 +2,12 @@
 // Édition « fluide » : on écrit dans la barre du bas comme sur un vrai téléphone ; appui long
 // sur une bulle → Modifier | Heure | Insérer après | Supprimer. Appui long sur une conversation
 // → feuille d'actions (supprimer, marquer non lue). Rien n'est jamais effacé : corbeille.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useDraft } from "../lib/useDraft";
+import { Fragment, useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import { Route, Routes, useNavigate, useParams } from "react-router-dom";
 import { useCanEdit, useData, useValue, useWriter } from "../data/hooks";
 import { orderBetween } from "../data/order";
-import { notifBody, notifPatch } from "../data/notify";
+import { contactKey, localContactKey, findNpcThread, notifBody, notifPatch } from "../data/notify";
 import type { Json, Patches } from "../data/store";
 import { clockLabel, dayLabel, inboxLabel, loreBetween, loreNowMs, loreToMs, msToLore, parseDateField, stampLabel } from "../lib/loreTime";
 import { useOS } from "../phone/common";
@@ -15,7 +16,7 @@ import { canUpload, uploadImage } from "../lib/upload";
 import { AppFrame, BackButton, LORE_DATE_DEFAULT } from "../phone/IOSChrome";
 import { ActionSheet, Callout, PromptAlert, useLongPress, type SheetAction } from "../phone/Sheets";
 import { Glyph } from "../kit/glyph";
-import { mdiAccount, mdiCamera, mdiMessagePlus, mdiSend, mdiSquareEditOutline, mdiSwapHorizontal, mdiTrashCan } from "@mdi/js";
+import { mdiMagnify, mdiAccount, mdiCamera, mdiMessagePlus, mdiSend, mdiSquareEditOutline, mdiSwapHorizontal, mdiTrashCan } from "@mdi/js";
 import "./messages.css";
 
 const PIDS = ["glinda", "eoghan", "drew", "elias"];
@@ -27,7 +28,7 @@ type Msg = { from: string; npcName?: string | null; text?: string; img?: string;
 // Champs éphémères de l'entrée de boîte de chaque membre : lu jusqu'à (ms lore), en train d'écrire (ms réelles).
 type Presence = { readAt?: number; typing?: number; npcTyping?: number };
 const TYPING_MS = 12_000;
-type Thread = { kind: "pair" | "group" | "local"; members?: Record<string, boolean>; name?: string; contact?: string | null };
+type Thread = { isGroup?: boolean; deleted?: boolean; kind: "pair" | "group" | "local"; members?: Record<string, boolean>; name?: string; contact?: string | null };
 type InboxEntry = { contact?: string; threadId: string; unread?: boolean; isGroup?: boolean; deleted?: boolean; order?: number };
 
 // ── données ──────────────────────────────────────────────────────────────────
@@ -78,15 +79,19 @@ function usePresence(tid: string, members: string[]) {
   return p;
 }
 
-/** Boîte de réception = entrées du téléphone + fils partagés où le perso est membre (même sans entrée). */
+/** Boîte de réception = entrées du téléphone + fils du personnage, y compris les PNJ sans entrée. */
 function useInbox(pid: string) {
   const inbox = useValue<Record<string, InboxEntry>>(`phones/${pid}/inbox`);
   const threads = useValue<Record<string, Thread>>("threads");
   return useMemo(() => {
     const rows = new Map<string, InboxEntry>();
     for (const [tid, e] of Object.entries(inbox ?? {})) if (e) rows.set(tid, { ...e, threadId: e.threadId ?? tid });
-    for (const [tid, t] of Object.entries(threads ?? {}))
-      if (t && t.kind !== "local" && t.members?.[pid] && !rows.has(tid)) rows.set(tid, { threadId: tid, isGroup: t.kind === "group" });
+    // Une entrée existante, même dans la corbeille, reste prioritaire.
+    // Reconstituer uniquement la vue évite de réécrire les données pendant la synchronisation.
+    for (const [tid, t] of Object.entries(threads ?? {})) {
+      if (!t?.members?.[pid] || t.deleted || rows.has(tid)) continue;
+      rows.set(tid, { threadId: tid, isGroup: t.kind === "group" || !!t.isGroup });
+    }
     return { rows: [...rows.entries()], threads: threads ?? {} };
   }, [inbox, threads, pid]);
 }
@@ -129,22 +134,44 @@ function Inbox({ pid, trash }: { pid: string; trash: boolean }) {
   const last = useLastMessages(rows.map(([t]) => t));
   const [sheet, setSheet] = useState<{ tid: string; e: InboxEntry; contact: string } | null>(null);
 
+  const [filter, setFilter] = useState("");
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const query = contactKey(filter);
   const visible = rows.filter(([, e]) => !!e.deleted === trash)
     .sort((a, b) => (last[b[0]]?.ts ?? 0) - (last[a[0]]?.ts ?? 0));
+  // Keep the original routes, unread flags and actions for each separate history.
+  const groups = new Map<string, typeof rows>();
+  for (const row of visible) {
+    const [tid, e] = row;
+    const t = threads[tid];
+    const contact = contactOf(pid, e, t, names);
+    const key = contactKey(contact);
+    if (query && !key.includes(query) && !contact.toLowerCase().includes(filter.trim().toLowerCase())) continue;
+    const local = !trash && t?.kind === "local" && !e.isGroup && !t.isGroup;
+    const group = local ? "contact:" + localContactKey(pid, contact) : "thread:" + tid;
+    const existing = groups.get(group);
+    if (existing) existing.push(row);
+    else groups.set(group, [row]);
+  }
+  // Hide only empty duplicates once another history for that contact is confirmed.
+  for (const [key, items] of groups) {
+    if (items.length > 1 && items.some(([id]) => last[id])) {
+      groups.set(key, items.filter(([id, entry]) => last[id] !== null || entry.unread));
+    }
+  }
   const trashCount = rows.filter(([, e]) => e.deleted).length;
 
-  const entryPatch = (tid: string, e: InboxEntry, field: string, value: Json | undefined): Patches => {
+  const entryPatch = (tid: string, field: string, value: Json | undefined): Patches => {
     const base = `phones/${pid}/inbox/${tid}`;
-    // Fil partagé visible sans entrée : on crée l'entrée au premier changement.
-    if (!e.order && !e.contact) return { [base]: { threadId: tid, order: Date.now(), [field]: value ?? null } as Json };
+    // Écrire seulement le champ concerné pour préserver lecture et frappe des fils récupérés.
     return { [`${base}/${field}`]: value };
   };
 
   const actions = (s: NonNullable<typeof sheet>): SheetAction[] => trash
-    ? [{ label: "Restore", onPress: () => write(entryPatch(s.tid, s.e, "deleted", null)) }]
+    ? [{ label: "Restore", onPress: () => write(entryPatch(s.tid, "deleted", null)) }]
     : [
-        { label: s.e.unread ? "Mark as read" : "Mark as unread", onPress: () => write(entryPatch(s.tid, s.e, "unread", !s.e.unread)) },
-        { label: "Delete conversation", destructive: true, onPress: () => write(entryPatch(s.tid, s.e, "deleted", true)) },
+        { label: s.e.unread ? "Mark as read" : "Mark as unread", onPress: () => write(entryPatch(s.tid, "unread", !s.e.unread)) },
+        { label: "Delete conversation", destructive: true, onPress: () => write(entryPatch(s.tid, "deleted", true)) },
       ];
 
   return (
@@ -153,22 +180,39 @@ function Inbox({ pid, trash }: { pid: string; trash: boolean }) {
       left={<BackButton to={trash ? `/${pid}/messages` : `/${pid}/home`} label={trash ? "Messages" : "Home"} />}
       right={canEdit && !trash ? <NewButton onClick={() => nav("new")} /> : undefined}
     >
-      {!trash && trashCount > 0 && (
+      <div className="msg-filter">
+        <input type="search" aria-label="Search contacts" placeholder="Search contacts" value={filter}
+          onChange={e => {
+            setFilter(e.target.value);
+            const body = e.currentTarget.closest(".app-body");
+            if (body) body.scrollTop = 0;
+          }} />
+      </div>
+      {!query && !trash && trashCount > 0 && (
         <button className="msg-trash-row" onClick={() => nav("trash")}><Glyph i={mdiTrashCan} size={18} /> <span style={{ flex: 1 }}>Deleted conversations</span>{trashCount} ›</button>
       )}
       <ul className="msg-list">
-        {visible.map(([tid, e]) => {
-          const t = threads[tid];
-          const contact = contactOf(pid, e, t, names);
-          const lm = last[tid];
-          return (
-            <InboxRow key={tid} contact={contact} unread={!!e.unread} dim={trash}
-              when={inboxLabel(lm?.ts || null, today)} preview={lm ? (lm.text || (lm.img ? "Photo" : "")) : ""}
+        {Array.from(groups, ([key, items]) => {
+          const open = expanded === key;
+          const renderRow = ([tid, e]: typeof rows[number], primary: boolean) => {
+            const contact = contactOf(pid, e, threads[tid], names);
+            const lm = last[tid];
+            return <InboxRow key={tid} contact={contact}
+              unread={primary && !open ? items.some(([, item]) => item.unread) : !!e.unread} dim={trash}
+              when={lm ? inboxLabel(lm.ts, today) : ""} preview={lm ? lm.text || (lm.img ? "Photo" : "") : ""}
               onOpen={() => nav(`/${pid}/messages/${tid}`)}
-              onLong={canEdit ? () => setSheet({ tid, e, contact }) : undefined} />
-          );
+              onLong={canEdit ? () => setSheet({ tid, e, contact }) : undefined} />;
+          };
+          return <Fragment key={key}>
+            {renderRow(items[0], true)}
+            {items.length > 1 && <li><button className="msg-history" aria-expanded={open}
+              onClick={() => setExpanded(open ? null : key)}>
+              {open ? "Hide earlier conversations" : `Earlier conversations (${items.length - 1})`}
+            </button></li>}
+            {open && items.slice(1).map(row => renderRow(row, false))}
+          </Fragment>;
         })}
-        {visible.length === 0 && <li className="msg-empty">{trash ? "No deleted conversations." : "No messages."}</li>}
+        {!groups.size && <li className="msg-empty">{query ? "No matching contacts" : trash ? "No deleted conversations." : "No messages."}</li>}
       </ul>
       {sheet && <ActionSheet title={sheet.contact} actions={actions(sheet)} onClose={() => setSheet(null)} />}
     </AppFrame>
@@ -240,8 +284,30 @@ function Conversation({ pid }: { pid: string }) {
   const [timeFor, setTimeFor] = useState<string | null>(null);
 
   const scroller = useRef<HTMLDivElement>(null);
-  const count = msgs.length;
-  useEffect(() => { if (!insertAfter && !editing) scroller.current?.scrollTo({ top: 1e9 }); }, [count, tid, insertAfter, editing]);
+  const follow = useRef(true);
+  const [away, setAway] = useState(false);
+  const [search, setSearch] = useState<string | null>(null);
+  const [index, setIndex] = useState(0);
+  const query = search?.trim().toLowerCase();
+  const matches = useMemo(() => query ? msgs.filter(([, m]) => m.text?.toLowerCase().includes(query)) : [], [msgs, query]);
+  const position = Math.min(index, matches.length - 1);
+  const hit = matches[position]?.[0];
+  const selected = useRef<HTMLDivElement>(null);
+  const bottom = () => {
+    follow.current = true;
+    setAway(false);
+    const el = scroller.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  };
+  useLayoutEffect(() => {
+    setSearch(null);
+    bottom();
+  }, [pid, tid]);
+  useLayoutEffect(() => {
+    if (!hit || !selected.current) return;
+    follow.current = false;
+    selected.current.scrollIntoView({ block: "center" });
+  }, [hit, query]);
 
   // ── « Read 2:02 PM » / « Delivered » et « en train d'écrire » (iMessage seulement, comme en 2012).
   const members = Object.keys(thread?.members ?? {});
@@ -269,7 +335,10 @@ function Conversation({ pid }: { pid: string }) {
     const iv = setInterval(() => tick((n) => n + 1), 2000);
     return () => clearInterval(iv);
   }, [typers.join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (typingSeen) scroller.current?.scrollTo({ top: 1e9 }); }, [typingSeen]);
+  // Only follow live activity if the reader was already at the bottom.
+  useLayoutEffect(() => {
+    if (follow.current && !insertAfter && !editing && search === null) bottom();
+  }, [msgs, typingSeen, receipt, insertAfter, editing, search]);
 
   const typingPath = sender === "npc" ? `phones/${pid}/inbox/${tid}/npcTyping` : `phones/${sender}/inbox/${tid}/typing`;
   const typingRef = useRef<{ path: string; at: number }>({ path: typingPath, at: 0 });
@@ -312,6 +381,7 @@ function Conversation({ pid }: { pid: string }) {
       ? { app: "messages", title: String(store.peek(`phones/${m}/inbox/${tid}/contact`) ?? "") || thread?.name || contact, body: body ? `${who}: ${body}` : `${who}:`, ...(photo ? { attach: 1 } : {}), link: `messages/${tid}`, thread: tid, msg: id }
       : { app: "messages", title: who, body, ...(photo ? { attach: 1 } : {}), link: `messages/${tid}`, thread: tid, msg: id }),
       { [`phones/${m}/inbox/${tid}/unread`]: true, [`phones/${m}/inbox/${tid}/deleted`]: null });
+    if (!insertAfter) { setSearch(null); bottom(); }
     write({ [`${base}/${id}`]: { ...from, text, ...(photo ? { img: photo } : {}), time, order: orderBetween(prev?.order, next?.order) } as Json, ...notif });
     if (insertAfter) setInsertAfter(id);
   };
@@ -327,11 +397,30 @@ function Conversation({ pid }: { pid: string }) {
     { label: "Supprimer", destructive: true, onPress: () => write({ [`${base}/${id}/deleted`]: true }) },
   ].filter((a) => canEditMsg(m) || a.label === "Insérer après");
 
+  const draftKey = JSON.stringify(["sms", session.uid, pid, tid, sender, insertAfter]);
   let prevTs = 0;
   const android = os === "android";
   return (
-    <AppFrame title={contact} left={<BackButton to={`/${pid}/messages`} label="Messages" />} bodyClass="conv-wrap">
-      <div className="conv" ref={scroller}>
+    <AppFrame title={contact} left={<BackButton to={`/${pid}/messages`} label="Messages" />} bodyClass="conv-wrap"
+      right={<button className="msg-find" aria-label="Search messages" onClick={() => { setIndex(0); setSearch(search === null ? "" : null); }}><Glyph i={mdiMagnify} size={21} /></button>}>
+      {search !== null && <div className="msg-search">
+        <input autoFocus type="search" placeholder="Search messages" aria-label="Search this conversation" value={search}
+          onChange={e => { setSearch(e.target.value); setIndex(0); }}
+          onKeyDown={e => {
+            if (e.key === "Escape") setSearch(null);
+            if (e.key === "Enter" && matches.length) setIndex((position + 1) % matches.length);
+          }} />
+        {query && <span aria-live="polite">{position + 1}/{matches.length}</span>}
+        <button disabled={!matches.length} aria-label="Previous match" onClick={() => setIndex((position + matches.length - 1) % matches.length)}>↑</button>
+        <button disabled={!matches.length} aria-label="Next match" onClick={() => setIndex((position + 1) % matches.length)}>↓</button>
+        <button aria-label="Close search" onClick={() => setSearch(null)}>×</button>
+      </div>}
+      <div className="msg-viewport">
+      <div className="conv" ref={scroller} onScroll={e => {
+        const el = e.currentTarget;
+        follow.current = el.scrollHeight - el.clientHeight - el.scrollTop <= 4;
+        setAway(!follow.current);
+      }}>
         {msgs.map(([id, m], i) => {
           // iOS : en-tête horodaté après 1 h de silence. Android : pastille à chaque changement de jour.
           const showStamp = android ? (i === 0 || dayLabel(m.ts) !== dayLabel(prevTs)) : (i === 0 || m.ts - prevTs > 60 * 60_000);
@@ -340,7 +429,7 @@ function Conversation({ pid }: { pid: string }) {
           const prevM = msgs[i - 1]?.[1];
           const showSender = isGroup && !mine && (!prevM || prevM.from !== m.from || prevM.npcName !== m.npcName);
           return (
-            <div key={id}>
+            <div key={id} ref={hit === id ? selected : undefined} className={hit === id ? "msg-hit" : undefined}>
               {showStamp && m.ts > 0 && (android
                 ? <div className="day-pill"><span>{dayLabel(m.ts)}</span></div>
                 : <div className="stamp">{stampLabel(m.ts)}</div>)}
@@ -360,6 +449,8 @@ function Conversation({ pid }: { pid: string }) {
         {imsg && typingSeen && <div className="line them"><div className="bubble them typing" aria-label="Typing"><i /><i /><i /></div></div>}
         {msgs.length === 0 && <div className="msg-empty">Aucun message</div>}
       </div>
+      {away && <button className="msg-bottom" aria-label="Latest messages" onClick={() => { setSearch(null); bottom(); }}>↓</button>}
+      </div>
       {insertAfter && (
         <div className="insert-banner">
           <span>Insertion après « {(msgs.find(([id]) => id === insertAfter)?.[1].text ?? "").slice(0, 28)}… »</span>
@@ -367,7 +458,7 @@ function Conversation({ pid }: { pid: string }) {
         </div>
       )}
       {canSend && (
-        <Composer pid={pid} sms={sms} onSend={send} onTyping={imsg ? setTyping : undefined}
+        <Composer key={draftKey} draftKey={draftKey} pid={pid} sms={sms} onSend={send} onTyping={imsg ? setTyping : undefined}
           who={senders.length > 1 ? senderLabel : null} onToggleWho={() => setSenderIdx((i) => (i + 1) % senders.length)} />
       )}
       {callout && (() => {
@@ -430,11 +521,11 @@ function PhotoPicker({ pid, className, onPick, size }: { pid: string; className:
   );
 }
 
-function Composer({ pid, sms, onSend, onTyping, who, onToggleWho }: {
-  pid: string; sms: boolean; onSend: (t: string, photo?: string) => void; onTyping?: (on: boolean) => void; who: string | null; onToggleWho: () => void;
+function Composer({ draftKey, pid, sms, onSend, onTyping, who, onToggleWho }: {
+  draftKey: string; pid: string; sms: boolean; onSend: (t: string, photo?: string) => void; onTyping?: (on: boolean) => void; who: string | null; onToggleWho: () => void;
 }) {
   const photo = (cls: string, size: number) => <PhotoPicker pid={pid} className={cls} size={size} onPick={(url) => onSend("", url)} />;
-  const [text, setTextRaw] = useState("");
+  const [text, setTextRaw] = useDraft(draftKey, "");
   const setText = (t: string) => { setTextRaw(t); onTyping?.(!!t.trim()); };
   const ref = useRef<HTMLTextAreaElement>(null);
   const submit = () => { const t = text.trim(); if (!t) return; onSend(t); setText(""); ref.current?.focus(); };
@@ -470,6 +561,8 @@ function NewConversation({ pid }: { pid: string }) {
   const { store } = useData();
   const nav = useNavigate();
   const [to, setTo] = useState("");
+  const inbox = useValue<Record<string, InboxEntry>>(`phones/${pid}/inbox`);
+  const existingLocal = findNpcThread(pid, to, threads, inbox);
 
   const openPair = (other: string) => {
     const existing = Object.entries(threads).find(([, t]) => t?.kind === "pair" && t.members?.[pid] && t.members?.[other]);
@@ -482,6 +575,10 @@ function NewConversation({ pid }: { pid: string }) {
     nav(`/${pid}/messages/${tid}`, { replace: true });
   };
   const openLocal = (contact: string) => {
+    if (existingLocal) {
+      nav(`/${pid}/messages/${existingLocal}`, { replace: true });
+      return;
+    }
     const tid = store.newId("t");
     write({
       [`threads/${tid}`]: { kind: "local", members: { [pid]: true }, contact },
@@ -502,7 +599,7 @@ function NewConversation({ pid }: { pid: string }) {
           <li key={p}><button onClick={() => openPair(p)}>{names[p]?.name ?? p}<small>Conversation partagée avec son téléphone</small></button></li>
         ))}
         {to.trim() && !mains.some((p) => (names[p]?.name ?? "").toLowerCase() === q) && (
-          <li><button onClick={() => openLocal(to.trim())}>{to.trim()}<small>Nouveau contact (PNJ)</small></button></li>
+          <li><button onClick={() => openLocal(to.trim())}>{to.trim()}<small>{existingLocal ? "Open conversation" : "Nouveau contact (PNJ)"}</small></button></li>
         )}
       </ul>
     </AppFrame>

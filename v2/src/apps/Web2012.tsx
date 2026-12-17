@@ -4,6 +4,7 @@
 //              phones/{pid}/data/askfmProfile      { name, user, bio, avatar }
 //   ESPN     → phones/{pid}/data/espn/{id}        { league, away, as, home, hs, status }
 //   Polyvore → phones/{pid}/data/polyvore/{id}    { title, src, author, likes, time }
+import { useDraft } from "../lib/useDraft";
 import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { mdiHeart, mdiHeartOutline, mdiPlus } from "@mdi/js";
@@ -46,10 +47,12 @@ const QA_FIELDS = ["q", "a", "from", "time", "likes"];
 
 export function AskFmApp({ pid }: { pid: string }) {
   const [target, setTarget] = useState(pid);
-  return <AskPage key={target} pid={target} home={pid} select={setTarget} />;
+  const { session } = useData();
+  const draftKey = JSON.stringify(["askfm", session.uid, session.phone, pid, target]);
+  return <AskPage key={draftKey} draftKey={draftKey} pid={target} home={pid} select={setTarget} />;
 }
 
-function AskPage({ pid, home, select }: { pid: string; home: string; select: (id: string) => void }) {
+function AskPage({ draftKey, pid, home, select }: { draftKey: string; pid: string; home: string; select: (id: string) => void }) {
   const os = useOS();
   const chars = useChars();
   const ed = useEditor(pid);
@@ -62,7 +65,7 @@ function AskPage({ pid, home, select }: { pid: string; home: string; select: (id
     .sort(([, a], [, b]) => b.at - a.at);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
-  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [answers, setAnswers] = useDraft<Record<string, string>>(draftKey + "/answers", {});
   const path = `phones/${pid}/data/askfm`;
   const profPath = `phones/${pid}/data/askfmProfile`;
   const list = useList<QA>(path, { newest: "time" });
@@ -70,7 +73,7 @@ function AskPage({ pid, home, select }: { pid: string; home: string; select: (id
   const me = chars[pid];
   const name = prof.name ?? me?.name ?? pid;
   const user = prof.user ?? me?.ig ?? pid;
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useDraft(draftKey, "");
   const [anon, setAnon] = useState(true);
   const submit = async (item?: [string, AskNote]) => {
     if (busy || (item ? !ed.canEdit : !sender || sender === pid)) return;
@@ -82,7 +85,14 @@ function AskPage({ pid, home, select }: { pid: string; home: string; select: (id
         ? answerPatch(pid, item[0], item[1], answers[item[0]] ?? "", msToLore(loreNowMs(lore)))
         : askPatch(pid, store.newId("ask"), draft, anon ? null : signature, Date.now());
       await track(store.update(patch));
-      if (!item) setDraft("");
+      if (item) {
+        const remaining = { ...answers };
+        delete remaining[item[0]];
+        setAnswers(remaining);
+      } else {
+        setDraft("");
+        setAnon(true);
+      }
       setStatus(item ? "Answer published" : "Question sent");
     } catch {
       setStatus("Could not save. Please try again.");
@@ -106,11 +116,11 @@ function AskPage({ pid, home, select }: { pid: string; home: string; select: (id
           <span><b>{name}</b><small>@{user}</small>{prof.bio && <em>{prof.bio}</em>}</span>
         </Press>
         {sender && sender !== pid ? <div className="af2-ask">
-          <b>Ask @{user}</b>
+          <b><span className="af2-limit">{draft.length}/300</span>Ask @{user}</b>
           <textarea value={draft} onChange={(e) => { setDraft(e.target.value); setStatus(""); }} placeholder="What, when, why… ask" maxLength={300} disabled={busy} />
           <div><label><input type="checkbox" checked={anon} disabled={busy} onChange={(e) => setAnon(e.target.checked)} /> Ask anonymously</label>
-            <button onClick={() => submit()} disabled={busy || !draft.trim()}>Ask</button></div>
-          {!anon && <small>From {signature}</small>}
+            <button onClick={() => submit()} disabled={busy || !draft.trim()}>{anon ? "Ask" : "Ask signed"}</button></div>
+          {!anon && <strong className="af2-signed" role="status">Your name will be visible as {signature}</strong>}
         </div> : <div className="af2-count">Choose another profile to ask a question</div>}
         {status && <div role="status" className="af2-count">{status}</div>}
         {pending.length > 0 && <div className="af2-count">Questions ({pending.length})</div>}

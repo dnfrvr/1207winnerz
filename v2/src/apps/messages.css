@@ -1,5 +1,10 @@
 /* ─── Messages iOS 6 ──────────────────────────────────────────────────────── */
-.msg-list { list-style: none; background: #fff; }
+.msg-list { list-style: none; background: #fff; padding-bottom: max(24px, env(safe-area-inset-bottom)); }
+.msg-filter { position: sticky; top: 0; z-index: 1; padding: 6px 8px; background: linear-gradient(#dae1ea,#b5c1d0); }
+.msg-filter input { width: 100%; padding: 5px 12px; background: white; color: #222; border: 1px solid #91a0b2; border-radius: 16px; font: 14px var(--ios-font); }
+.msg-history { width: 100%; padding: 9px 22px; background: #eff3f8; color: #29558a; font-size: 13px; text-align: left; }
+.os-android .msg-filter { background: #eee; }
+.os-android .msg-filter input { border-radius: 0; border-bottom: 2px solid #33b5e5; }
 .msg-row { position: relative; display: flex; align-items: stretch; width: 100%; min-height: 74px; text-align: left; border-bottom: 1px solid #d9d9d9; background: #fff; user-select: none; -webkit-user-select: none; }
 .msg-row:active { background: linear-gradient(#058cf5, #015ee6); color: #fff; }
 .msg-row:active .who, .msg-row:active .when, .msg-row:active .prev { color: #fff; }
@@ -140,3 +145,15 @@
 .bubble.typing i:nth-child(2) { animation-delay: .2s; }
 .bubble.typing i:nth-child(3) { animation-delay: .4s; }
 @keyframes msg-typing { 0%, 60%, 100% { opacity: .35; } 30% { opacity: 1; } }
+
+.msg-viewport { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.msg-bottom { position: absolute; bottom: 8px; right: 9px; width: 34px; height: 34px; border-radius: 50%; color: white; font: bold 21px Arial; background: linear-gradient(#819cb9,#425e82); box-shadow: 0 1px 4px #0005; }
+.msg-find { color: inherit; padding: 5px; }
+.msg-search { display: flex; align-items: center; padding: 4px 6px; gap: 3px; background: linear-gradient(#ccd6e2,#9bacc3); font-size: 12px; color: #23374b; }
+.msg-search input { min-width: 0; flex: 1; padding: 5px 8px; border: 1px solid #8798ab; background: white; color: #222; border-radius: 15px; }
+.msg-search button { width: 28px; height: 30px; font-size: 19px; color: inherit; }
+.msg-search button:disabled { opacity: .4; }
+.msg-hit { background: #ffe091aa; }
+.os-android .msg-bottom { background: #087ba7; border-radius: 2px; }
+.os-android .msg-search { background: #eee; }
+.os-android .msg-search input { border-radius: 0; border-bottom: 2px solid #33b5e5; }
